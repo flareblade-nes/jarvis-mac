@@ -80,6 +80,9 @@ class JarvisHUD(tk.Frame):
         self.dashboard_sidebar_open = False
         self.last_right_panel = "dashboard_right"
         self.active_nav_icon = "home"
+        self.email_notifications_next_page = None
+        self.email_notifications_count = 0
+        self.email_notifications_loading = False
         self._animation_started_at = time.monotonic()
         self._boot_duration = 1.8
         self._status_text = ""
@@ -514,7 +517,7 @@ class JarvisHUD(tk.Frame):
         self.notifications_pane.columnconfigure(0, weight=1)
         notifications_header = self._rounded_panel(self.notifications_pane, "#151F2A", "#2A3A48")
         notifications_header.grid(row=0, column=0, sticky="ew", pady=(0, 9))
-        tk.Label(notifications_header, text="EMAIL NOTIFICATIONS", font=("Helvetica Neue", 10, "bold"),
+        tk.Label(notifications_header, text="UNREAD EMAIL", font=("Helvetica Neue", 10, "bold"),
                  fg="#59CFE0", bg="#151F2A").pack(side="left", padx=13, pady=12)
         self.lbl_notifications_count = tk.Label(notifications_header, text="", font=("Helvetica Neue", 8),
                                                 fg="#8BA8B6", bg="#151F2A")
@@ -534,16 +537,23 @@ class JarvisHUD(tk.Frame):
         )
         self.btn_notifications_refresh.pack(side="right", padx=9, pady=7)
 
-        notification_list_panel = self._rounded_panel(self.notifications_pane, "#111923", "#2A3A48")
+        notification_list_panel = tk.Frame(
+            self.notifications_pane, bg="#0D141C", highlightthickness=1, highlightbackground="#24313C"
+        )
         notification_list_panel.grid(row=1, column=0, sticky="nsew")
         notification_list_panel.rowconfigure(0, weight=1)
         notification_list_panel.columnconfigure(0, weight=1)
         self.notifications_canvas = tk.Canvas(notification_list_panel, bg="#111923", highlightthickness=0, bd=0)
         self.notifications_canvas.grid(row=0, column=0, sticky="nsew", padx=(5, 0), pady=5)
-        notifications_scrollbar = tk.Scrollbar(notification_list_panel, orient="vertical",
-                                               command=self.notifications_canvas.yview)
+        notifications_scrollbar = tk.Scrollbar(
+            notification_list_panel, orient="vertical", command=self.notifications_canvas.yview,
+            width=9, bg="#22313D", troughcolor="#0D141C", activebackground="#59CFE0",
+            relief="flat", bd=0, highlightthickness=0
+        )
         notifications_scrollbar.grid(row=0, column=1, sticky="ns", padx=(0, 5), pady=5)
         self.notifications_canvas.configure(yscrollcommand=notifications_scrollbar.set)
+        for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.notifications_canvas.bind(sequence, self._on_notification_mousewheel, add="+")
         self.notifications_list = tk.Frame(self.notifications_canvas, bg="#111923")
         self.notifications_window = self.notifications_canvas.create_window(
             (0, 0), window=self.notifications_list, anchor="nw"
@@ -924,26 +934,72 @@ class JarvisHUD(tk.Frame):
         self._refresh_email_notifications()
 
     def _refresh_email_notifications(self):
+        if self.email_notifications_loading:
+            return
         from jarvis.mail import has_gmail_token
         if not has_gmail_token():
             self._render_email_notifications([], "Gmail is not connected. Click Connect Gmail to authorize access.")
             return
+        self.email_notifications_next_page = None
+        self.email_notifications_count = 0
         self.btn_notifications_refresh.configure(state="disabled")
         self.lbl_notifications_count.configure(text="Checking Gmail…")
+        self._load_email_notification_page(reset=True)
+
+    def _load_email_notification_page(self, reset=False):
+        if self.email_notifications_loading:
+            return
+        if not reset and not self.email_notifications_next_page:
+            return
+        self.email_notifications_loading = True
+        self.btn_notifications_refresh.configure(state="disabled")
+        if not reset and hasattr(self, "btn_notifications_more"):
+            self.btn_notifications_more.configure(state="disabled", text="Loading…")
+        page_token = None if reset else self.email_notifications_next_page
 
         def fetch():
             try:
-                from jarvis.mail import fetch_recent_emails
-                emails, error = fetch_recent_emails(max_results=10, unread_only=True)
-            except Exception:
+                from jarvis.mail import clean_snippet, get_gmail_service
+                service = get_gmail_service()
+                if not service:
+                    raise RuntimeError("Gmail is not connected. Click Connect Gmail to authorize access.")
+                list_options = {"userId": "me", "q": "is:unread", "maxResults": 25}
+                if page_token:
+                    list_options["pageToken"] = page_token
+                result = service.users().messages().list(**list_options).execute()
+                emails = []
+                for message in result.get("messages", []):
+                    detail = service.users().messages().get(
+                        userId="me", id=message["id"], format="metadata"
+                    ).execute()
+                    headers = {
+                        header.get("name", "").casefold(): header.get("value", "")
+                        for header in detail.get("payload", {}).get("headers", [])
+                    }
+                    sender = headers.get("from", "Unknown sender").split("<")[0].strip().replace('"', "")
+                    emails.append({
+                        "sender": sender or "Unknown sender",
+                        "subject": headers.get("subject", "").strip() or "No subject",
+                        "date": headers.get("date", ""),
+                        "snippet": clean_snippet(detail.get("snippet", "")),
+                    })
+                next_page = result.get("nextPageToken")
+                error = None
+            except Exception as exc:
                 logger.exception("Could not load Gmail notifications")
-                emails, error = [], "Unable to access Gmail. Check the connection and try again."
+                emails, next_page = [], None
+                error = str(exc) if "not connected" in str(exc).casefold() else "Unable to access Gmail. Check the connection and try again."
             try:
-                self.root.after(0, lambda: self._render_email_notifications(emails, error))
+                self.root.after(0, lambda: self._render_email_notifications(
+                    emails, error, reset=reset, next_page=next_page
+                ))
             except tk.TclError:
                 pass
 
         threading.Thread(target=fetch, daemon=True).start()
+
+    def _load_more_email_notifications(self):
+        self._load_email_notification_page()
 
     def _connect_gmail(self):
         self.btn_gmail_connect.configure(state="disabled")
@@ -971,51 +1027,99 @@ class JarvisHUD(tk.Frame):
         self.lbl_notifications_count.configure(text="Connected")
         self._refresh_email_notifications()
 
-    def _render_email_notifications(self, emails, error=None):
+    def _render_email_notifications(self, emails, error=None, reset=True, next_page=None):
+        self.email_notifications_loading = False
         self.btn_notifications_refresh.configure(state="normal")
-        for child in self.notifications_list.winfo_children():
-            child.destroy()
+        if reset:
+            self.email_notifications_next_page = None
+            for child in self.notifications_list.winfo_children():
+                child.destroy()
+            self.email_notifications_count = 0
+        elif hasattr(self, "btn_notifications_more"):
+            self.btn_notifications_more.destroy()
 
         if error:
-            self.btn_gmail_connect.configure(text="Connect Gmail")
+            self.btn_gmail_connect.configure(text="Connect Gmail" if "not connected" in error.casefold() else "Reconnect")
             self.lbl_notifications_count.configure(text="Not connected" if "not connected" in error.casefold() else "Unavailable")
-            message = (
-                "Click Connect Gmail to open Google's read-only authorization page. If sign-in does not open, "
-                "add a Google OAuth desktop client file at ~/.jarvis/credentials.json, "
-                "~/.config/jarvis-mac/credentials.json, or the project root as credentials.json, "
-                "and enable the Gmail API."
-                if "not connected" in error.casefold()
-                else error
-            )
+            message = "Click Connect Gmail to authorize read-only access." if "not connected" in error.casefold() else error
+            if not reset and self.email_notifications_count:
+                message = "Couldn't load more emails. Try again."
             tk.Label(self.notifications_list, text=message, justify="left", wraplength=300,
                      font=("Helvetica Neue", 10), fg="#A8C9D8", bg="#111923",
                      padx=14, pady=18).pack(fill="x", anchor="w")
+            if not reset and self.email_notifications_count:
+                self.btn_notifications_more = tk.Button(
+                    self.notifications_list, text="Try again", command=self._load_more_email_notifications,
+                    font=("Helvetica Neue", 9, "bold"), bg="#151F2A", fg="#59CFE0",
+                    activebackground="#1A2733", activeforeground="#FFFFFF",
+                    relief="flat", bd=0, padx=10, pady=6, cursor="hand2"
+                )
+                self.btn_notifications_more.pack(pady=(0, 12))
+            self._bind_notification_scrolling(self.notifications_list)
             return
 
-        count = len(emails)
+        self.email_notifications_next_page = next_page
+        self.email_notifications_count += len(emails)
+        count = self.email_notifications_count
         self.btn_gmail_connect.configure(text="Reconnect")
-        self.lbl_notifications_count.configure(text=f"{count} unread" if count else "Up to date")
-        if not emails:
+        self.lbl_notifications_count.configure(
+            text=f"{count} loaded" if next_page else f"{count} unread" if count else "Up to date"
+        )
+        if not count:
             tk.Label(self.notifications_list, text="You're all caught up.",
                      font=("Helvetica Neue", 10), fg="#8BA8B6", bg="#111923",
                      padx=14, pady=18).pack(fill="x", anchor="w")
+            self._bind_notification_scrolling(self.notifications_list)
             return
 
         for email in emails:
-            card = self._rounded_panel(self.notifications_list, "#151F2A", "#2A3A48")
-            card.pack(fill="x", padx=7, pady=5)
-            tk.Label(card, text=email["sender"], font=("Helvetica Neue", 9, "bold"),
-                     fg="#6DD8E8", bg="#151F2A", anchor="w", wraplength=300,
-                     justify="left").pack(fill="x", padx=11, pady=(9, 2))
-            tk.Label(card, text=email["subject"], font=("Helvetica Neue", 10, "bold"),
-                     fg="#E1EEF3", bg="#151F2A", anchor="w", wraplength=300,
-                     justify="left").pack(fill="x", padx=11, pady=2)
-            tk.Label(card, text=email["date"], font=("Helvetica Neue", 8),
-                     fg="#7894A3", bg="#151F2A", anchor="w", wraplength=300,
-                     justify="left").pack(fill="x", padx=11, pady=2)
-            tk.Label(card, text=email["snippet"], font=("Helvetica Neue", 9),
-                     fg="#A8C9D8", bg="#151F2A", anchor="w", wraplength=300,
-                     justify="left").pack(fill="x", padx=11, pady=(2, 10))
+            row = tk.Frame(self.notifications_list, bg="#111923")
+            row.pack(fill="x", padx=13, pady=(10, 0))
+            row.columnconfigure(0, weight=1)
+            sender_line = tk.Frame(row, bg="#111923")
+            sender_line.grid(row=0, column=0, sticky="ew")
+            tk.Label(sender_line, text=email["sender"], font=("Helvetica Neue", 9, "bold"),
+                     fg="#6DD8E8", bg="#111923", anchor="w", wraplength=220,
+                     justify="left").pack(side="left", fill="x", expand=True)
+            tk.Label(sender_line, text=email["date"], font=("Helvetica Neue", 8),
+                     fg="#718895", bg="#111923", anchor="e", wraplength=120,
+                     justify="right").pack(side="right", padx=(6, 0))
+            tk.Label(row, text=email["subject"], font=("Helvetica Neue", 10, "bold"),
+                     fg="#E1EEF3", bg="#111923", anchor="w", wraplength=310,
+                     justify="left").grid(row=1, column=0, sticky="ew", pady=(4, 2))
+            tk.Label(row, text=email["snippet"], font=("Helvetica Neue", 9),
+                     fg="#9BB2BE", bg="#111923", anchor="w", wraplength=310,
+                     justify="left").grid(row=2, column=0, sticky="ew")
+            tk.Frame(self.notifications_list, bg="#24313C", height=1).pack(fill="x", padx=13, pady=(10, 0))
+        if next_page:
+            self.btn_notifications_more = tk.Button(
+                self.notifications_list, text="Load more", command=self._load_more_email_notifications,
+                font=("Helvetica Neue", 9, "bold"), bg="#151F2A", fg="#59CFE0",
+                activebackground="#1A2733", activeforeground="#FFFFFF",
+                relief="flat", bd=0, padx=12, pady=7, cursor="hand2"
+            )
+            self.btn_notifications_more.pack(pady=(9, 13))
+        self._bind_notification_scrolling(self.notifications_list)
+
+    def _bind_notification_scrolling(self, widget):
+        for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            widget.bind(sequence, self._on_notification_mousewheel, add="+")
+        for child in widget.winfo_children():
+            self._bind_notification_scrolling(child)
+
+    def _on_notification_mousewheel(self, event):
+        if self.notifications_pane.winfo_manager() != "grid":
+            return
+        if getattr(event, "num", None) == 4:
+            amount = -3
+        elif getattr(event, "num", None) == 5:
+            amount = 3
+        elif platform.system() == "Darwin":
+            amount = -1 if event.delta > 0 else 1
+        else:
+            amount = int(-event.delta / 120) or (-1 if event.delta > 0 else 1)
+        self.notifications_canvas.yview_scroll(amount, "units")
+        return "break"
 
     def _set_active_nav(self, active_icon):
         self.active_nav_icon = active_icon
