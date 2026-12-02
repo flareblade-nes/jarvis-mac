@@ -44,7 +44,7 @@ The launcher calls `jarvis.main:main`. The optional intro animation uses `ffplay
 
 ## Configuration and credentials
 
-Runtime settings are stored in `~/.jarvis/config.json`; the Settings window edits them. The Groq API key is read from the project's `.env` file as `GROQ_API_KEY`. Gmail uses read-only OAuth; place a Google OAuth client file at `~/.jarvis/credentials.json` or in the project root as `credentials.json`, then refresh the Notifications tab to connect. OAuth tokens stay in `~/.jarvis/`. Keep `.env`, OAuth credentials, OAuth tokens, and personal memory files private; never commit them.
+Runtime settings are stored in `~/.jarvis/config.json`; the Settings window edits them. The Groq API key is read from the project's `.env` file as `GROQ_API_KEY`. Gmail uses read-only OAuth; enable the Gmail API in Google Cloud and place a Google OAuth desktop client file at `~/.jarvis/credentials.json`, `~/.config/jarvis-mac/credentials.json`, or in the project root as `credentials.json`. Open Notifications, select **Connect Gmail**, and complete Google's consent screen. OAuth tokens stay in `~/.jarvis/`. Keep `.env`, OAuth credentials, OAuth tokens, and personal memory files private; never commit them.
 
 The speaker looks for local ONNX voice files under `~/.jarvis/models/`. Large voice models and user-specific audio are not included in source control; obtain or provision them there. `jarvis/assets/intro.mp4` is the optional intro animation.
 

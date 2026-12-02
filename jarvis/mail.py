@@ -23,20 +23,37 @@ def _credentials_path():
 def get_gmail_service():
     creds = None
     if os.path.exists(TOKEN_PATH):
-        creds = Credentials.from_authorized_user_file(TOKEN_PATH, SCOPES)
-    if not creds or not creds.valid:
-        if creds and creds.expired and creds.refresh_token:
+        try:
+            creds = Credentials.from_authorized_user_file(TOKEN_PATH, SCOPES)
+        except Exception:
+            creds = None
+    if creds and not creds.valid and creds.expired and creds.refresh_token:
+        try:
             creds.refresh(Request())
-        else:
-            credentials_path = _credentials_path()
-            if not credentials_path:
-                return None
-            flow = InstalledAppFlow.from_client_secrets_file(str(credentials_path), SCOPES)
-            creds = flow.run_local_server(port=0)
+        except Exception:
+            creds = None
+    if not creds or not creds.valid:
+        credentials_path = _credentials_path()
+        if not credentials_path:
+            return None
+        flow = InstalledAppFlow.from_client_secrets_file(str(credentials_path), SCOPES)
+        creds = flow.run_local_server(port=0)
         os.makedirs(os.path.dirname(TOKEN_PATH), exist_ok=True)
         with open(TOKEN_PATH, 'w') as token:
             token.write(creds.to_json())
     return build('gmail', 'v1', credentials=creds)
+
+
+def connect_gmail():
+    """Authorize Gmail read-only access and confirm the account is reachable."""
+    try:
+        service = get_gmail_service()
+        if not service:
+            return None, "Gmail is not connected. Add Google OAuth credentials, then try again."
+        profile = service.users().getProfile(userId='me').execute()
+        return profile.get('emailAddress', 'Gmail account'), None
+    except Exception as e:
+        return None, f"Unable to connect Gmail: {e}"
 
 def clean_snippet(text):
     """Cleans HTML entities, zero-width characters, and compresses URLs."""
@@ -51,7 +68,7 @@ def fetch_recent_emails(max_results=10, unread_only=True):
     try:
         service = get_gmail_service()
         if not service:
-            return [], "Gmail is not connected. Add Google OAuth credentials at ~/.jarvis/credentials.json, then refresh."
+            return [], "Gmail is not connected. Add a Google OAuth desktop client file, then connect."
 
         query_filter = 'is:unread' if unread_only else ''
         results = service.users().messages().list(userId='me', q=query_filter, maxResults=max_results).execute()

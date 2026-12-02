@@ -518,6 +518,13 @@ class JarvisHUD(tk.Frame):
         self.lbl_notifications_count = tk.Label(notifications_header, text="", font=("Helvetica Neue", 8),
                                                 fg="#8BA8B6", bg="#151F2A")
         self.lbl_notifications_count.pack(side="left", padx=(0, 6))
+        self.btn_gmail_connect = tk.Button(
+            notifications_header, text="Connect Gmail", command=self._connect_gmail,
+            font=("Helvetica Neue", 8, "bold"), bg="#1A2733", fg=accent,
+            activebackground="#293A48", activeforeground="#FFFFFF",
+            relief="flat", bd=0, padx=9, pady=5, cursor="hand2"
+        )
+        self.btn_gmail_connect.pack(side="right", padx=(0, 7), pady=7)
         self.btn_notifications_refresh = tk.Button(
             notifications_header, text="Refresh", command=self._refresh_email_notifications,
             font=("Helvetica Neue", 8, "bold"), bg="#1A2733", fg=accent,
@@ -930,16 +937,44 @@ class JarvisHUD(tk.Frame):
 
         threading.Thread(target=fetch, daemon=True).start()
 
+    def _connect_gmail(self):
+        self.btn_gmail_connect.configure(state="disabled")
+        self.lbl_notifications_count.configure(text="Opening Google sign-in…")
+
+        def connect():
+            try:
+                from jarvis.mail import connect_gmail
+                account, error = connect_gmail()
+            except Exception:
+                logger.exception("Could not connect Gmail")
+                account, error = None, "Unable to connect Gmail. Check the OAuth setup and try again."
+            try:
+                self.root.after(0, lambda: self._on_gmail_connected(account, error))
+            except tk.TclError:
+                pass
+
+        threading.Thread(target=connect, daemon=True).start()
+
+    def _on_gmail_connected(self, account, error):
+        self.btn_gmail_connect.configure(state="normal", text="Reconnect" if account else "Connect Gmail")
+        if error:
+            self._render_email_notifications([], error)
+            return
+        self.lbl_notifications_count.configure(text="Connected")
+        self._refresh_email_notifications()
+
     def _render_email_notifications(self, emails, error=None):
         self.btn_notifications_refresh.configure(state="normal")
         for child in self.notifications_list.winfo_children():
             child.destroy()
 
         if error:
+            self.btn_gmail_connect.configure(text="Connect Gmail")
             self.lbl_notifications_count.configure(text="Not connected" if "not connected" in error.casefold() else "Unavailable")
             message = (
-                "Connect Gmail by placing your Google OAuth client file at ~/.jarvis/credentials.json, "
-                "then refresh. Jarvis requests read-only access."
+                "Add a Google OAuth desktop client file at ~/.jarvis/credentials.json, "
+                "~/.config/jarvis-mac/credentials.json, or the project root as credentials.json. "
+                "Enable the Gmail API, then connect. Jarvis requests read-only access."
                 if "not connected" in error.casefold()
                 else error
             )
@@ -949,6 +984,7 @@ class JarvisHUD(tk.Frame):
             return
 
         count = len(emails)
+        self.btn_gmail_connect.configure(text="Reconnect")
         self.lbl_notifications_count.configure(text=f"{count} unread" if count else "Up to date")
         if not emails:
             tk.Label(self.notifications_list, text="You're all caught up.",
