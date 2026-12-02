@@ -12,8 +12,6 @@ TOKEN_PATH = os.path.expanduser('~/jarvis-mac/token.json')
 def find_credentials_file():
     """Dynamically finds the client_secret_*.json file."""
     search_patterns = [
-        os.path.expanduser('~/Desktop/Important Files/client_secret_*.json'),
-        os.path.expanduser('~/Desktop/Important Files/*.json'),
         os.path.expanduser('~/jarvis-mac/credentials.json'),
         os.path.expanduser('~/jarvis-mac/client_secret_*.json')
     ]
@@ -52,7 +50,6 @@ def fetch_unread_emails(max_results=3):
     try:
         service = get_gmail_service()
         if not service:
-            return "Gmail credentials not found in Desktop/Important Files. Please check your credentials file."
 
         results = service.users().messages().list(
             userId='me', q='is:unread', maxResults=max_results
