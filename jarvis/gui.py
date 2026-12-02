@@ -920,6 +920,10 @@ class JarvisHUD(tk.Frame):
         self._refresh_email_notifications()
 
     def _refresh_email_notifications(self):
+        from jarvis.mail import has_gmail_token
+        if not has_gmail_token():
+            self._render_email_notifications([], "Gmail is not connected. Click Connect Gmail to authorize access.")
+            return
         self.btn_notifications_refresh.configure(state="disabled")
         self.lbl_notifications_count.configure(text="Checking Gmail…")
 
@@ -972,9 +976,10 @@ class JarvisHUD(tk.Frame):
             self.btn_gmail_connect.configure(text="Connect Gmail")
             self.lbl_notifications_count.configure(text="Not connected" if "not connected" in error.casefold() else "Unavailable")
             message = (
-                "Add a Google OAuth desktop client file at ~/.jarvis/credentials.json, "
-                "~/.config/jarvis-mac/credentials.json, or the project root as credentials.json. "
-                "Enable the Gmail API, then connect. Jarvis requests read-only access."
+                "Click Connect Gmail to open Google's read-only authorization page. If sign-in does not open, "
+                "add a Google OAuth desktop client file at ~/.jarvis/credentials.json, "
+                "~/.config/jarvis-mac/credentials.json, or the project root as credentials.json, "
+                "and enable the Gmail API."
                 if "not connected" in error.casefold()
                 else error
             )

@@ -20,6 +20,10 @@ TOKEN_PATH = os.path.expanduser('~/.jarvis/token.json')
 def _credentials_path():
     return next((path for path in CREDENTIALS_PATHS if path.is_file()), None)
 
+
+def has_gmail_token():
+    return os.path.isfile(TOKEN_PATH)
+
 def get_gmail_service():
     creds = None
     if os.path.exists(TOKEN_PATH):
