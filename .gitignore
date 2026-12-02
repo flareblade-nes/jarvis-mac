@@ -1,0 +1,45 @@
+# --- Secrets & credentials (never commit) ---
+.env
+.env.*
+!.env.example
+credentials.json
+token.json
+client_secret*.json
+*.token.json
+memory.json
+*.db
+*.ses
+
+# --- Python ---
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+
+# --- Local models & large media (distribute out-of-band) ---
+*.onnx
+*.onnx.json
+*.pth
+*.mp3
+*.wav
+speaker_latents.pth
+
+# --- Native build artifacts ---
+portaudio-*/
+portaudio.tar.gz
+pa_stable_*.tgz
+bin/jarvis-splash
+jarvis/player
+
+# --- Editor / OS cruft ---
+.idea/
+.claude/
+.vscode/
+.DS_Store
+
+# --- Scratch ---
+_probe_*.py

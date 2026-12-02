@@ -1,0 +1,3 @@
+# Installs the project and all declared dependencies, including openwakeword
+# for ambient wake-word listening. Keep dependency versions in pyproject.toml.
+-e .

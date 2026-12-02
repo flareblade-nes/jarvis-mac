@@ -1,0 +1,41 @@
+hotkeys:
+  push_to_talk: cmd
+  overlay: cmd+/
+audio:
+  sample_rate: 16000
+  channels: 1
+  dtype: int16
+stt:
+  model: base.en
+  device: auto
+  language: en
+tts:
+  backend: gradium
+  gradium:
+    api_key_env: GRADIUM_API_KEY
+    voice_id: 0U4Leyv4TvnMX1fO
+    api_url: wss://api.gradium.ai/api/speech/tts
+llm:
+  backend: openai
+  openai:
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    model: openai/gpt-oss-120b
+    timeout: 30
+system_prompt: |
+  You are JARVIS. Brief, direct, helpful. 1-2 sentences max. No fluff, no roleplay. Just answer.
+vision:
+  enabled: true
+  screenshot_format: png
+connectors:
+  gmail:
+    enabled: true
+    credentials_path: ~/.config/jarvis-mac/credentials.json
+    token_path: ~/.config/jarvis-mac/token.json
+  calendar:
+    enabled: false
+    credentials_path: ~/.config/jarvis-mac/credentials.json
+    token_path: ~/.config/jarvis-mac/token.json
+logging:
+  level: INFO
+  file: ~/.config/jarvis-mac/jarvis.log
