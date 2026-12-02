@@ -78,6 +78,7 @@ class JarvisHUD(tk.Frame):
         self._speech_interrupted = False
         self.sidebar_open = False
         self.dashboard_sidebar_open = False
+        self.last_right_panel = "dashboard_right"
         self.active_nav_icon = "home"
         self._animation_started_at = time.monotonic()
         self._boot_duration = 1.8
@@ -891,6 +892,7 @@ class JarvisHUD(tk.Frame):
 
     def _show_dashboard(self):
         self._set_active_nav("home")
+        self.last_right_panel = "dashboard_right"
         self.right_pane.grid_remove()
         self.notifications_pane.grid_remove()
         if self.dashboard_sidebar_open:
@@ -901,6 +903,7 @@ class JarvisHUD(tk.Frame):
 
     def _show_conversation(self):
         self._set_active_nav("chat")
+        self.last_right_panel = "right_pane"
         self.dashboard_right.grid_remove()
         self.notifications_pane.grid_remove()
         self.dashboard_sidebar_open = True
@@ -911,6 +914,7 @@ class JarvisHUD(tk.Frame):
 
     def _show_email_notifications(self):
         self._set_active_nav("notifications")
+        self.last_right_panel = "notifications_pane"
         self.right_pane.grid_remove()
         self.dashboard_right.grid_remove()
         self.dashboard_sidebar_open = True
@@ -1551,19 +1555,30 @@ class JarvisHUD(tk.Frame):
         self._apply_panel_sizes()
     def _toggle_right_sidebar(self):
         """Show or hide the active right pane without flushing the Tk event queue."""
-        active_panel = {
-            "chat": self.right_pane,
-            "notifications": self.notifications_pane,
-        }.get(self.active_nav_icon, self.dashboard_right)
-        is_open = active_panel.winfo_manager() == "grid"
-        self.dashboard_sidebar_open = not is_open
-        if is_open:
-            active_panel.grid_remove()
+        panels = {
+            "right_pane": self.right_pane,
+            "dashboard_right": self.dashboard_right,
+            "notifications_pane": self.notifications_pane,
+        }
+        visible_panels = [panel for panel in panels.values() if panel.winfo_manager() == "grid"]
+        if visible_panels:
+            for panel in visible_panels:
+                panel.grid_remove()
+            self.dashboard_sidebar_open = False
             self.body.columnconfigure(3, minsize=0, weight=0)
         else:
+            nav_panels = {
+                "chat": "right_pane",
+                "home": "dashboard_right",
+                "notifications": "notifications_pane",
+            }
+            panel_name = nav_panels.get(self.active_nav_icon, self.last_right_panel)
+            active_panel = panels[panel_name]
+            self.last_right_panel = panel_name
             chat_width = max(320, min(760, int(self.config_data.get("chat_panel_width", 390))))
             active_panel.configure(width=chat_width)
             active_panel.grid(row=0, column=3, sticky="nsew")
+            self.dashboard_sidebar_open = True
             self.body.columnconfigure(3, minsize=chat_width, weight=0)
         self._draw_right_sidebar_toggle()
 
