@@ -297,6 +297,7 @@ class JarvisHUD(tk.Frame):
         self._nav_item("browser", "Web", self._open_browser).pack(fill="x", padx=8, pady=3)
         self._nav_item("apps", "Apps", self._open_apps_folder).pack(fill="x", padx=8, pady=3)
         self._nav_item("chat", "Chat", self._show_conversation).pack(fill="x", padx=8, pady=3)
+        self._nav_item("notifications", "Notifications", self._show_email_notifications).pack(fill="x", padx=8, pady=3)
         self._nav_item("settings", "Settings", self._open_settings_dialog).pack(fill="x", padx=8, pady=3)
         tk.Frame(self.nav_rail, bg="#18374A", height=1).pack(fill="x", padx=13, pady=13)
         voice_hint = tk.Frame(self.nav_rail, bg="#151F2A", highlightthickness=1, highlightbackground="#17445A")
@@ -505,6 +506,51 @@ class JarvisHUD(tk.Frame):
         self.dashboard_right.grid(row=0, column=3, sticky="nsew")
         self._build_dashboard_right(accent)
         self.dashboard_right.grid_remove()
+
+        self.notifications_pane = tk.Frame(body, bg="#0B1118")
+        self.notifications_pane.grid(row=0, column=3, sticky="nsew")
+        self.notifications_pane.rowconfigure(1, weight=1)
+        self.notifications_pane.columnconfigure(0, weight=1)
+        notifications_header = self._rounded_panel(self.notifications_pane, "#151F2A", "#2A3A48")
+        notifications_header.grid(row=0, column=0, sticky="ew", pady=(0, 9))
+        tk.Label(notifications_header, text="EMAIL NOTIFICATIONS", font=("Helvetica Neue", 10, "bold"),
+                 fg="#59CFE0", bg="#151F2A").pack(side="left", padx=13, pady=12)
+        self.lbl_notifications_count = tk.Label(notifications_header, text="", font=("Helvetica Neue", 8),
+                                                fg="#8BA8B6", bg="#151F2A")
+        self.lbl_notifications_count.pack(side="left", padx=(0, 6))
+        self.btn_notifications_refresh = tk.Button(
+            notifications_header, text="Refresh", command=self._refresh_email_notifications,
+            font=("Helvetica Neue", 8, "bold"), bg="#1A2733", fg=accent,
+            activebackground="#293A48", activeforeground="#FFFFFF",
+            relief="flat", bd=0, padx=9, pady=5, cursor="hand2"
+        )
+        self.btn_notifications_refresh.pack(side="right", padx=9, pady=7)
+
+        notification_list_panel = self._rounded_panel(self.notifications_pane, "#111923", "#2A3A48")
+        notification_list_panel.grid(row=1, column=0, sticky="nsew")
+        notification_list_panel.rowconfigure(0, weight=1)
+        notification_list_panel.columnconfigure(0, weight=1)
+        self.notifications_canvas = tk.Canvas(notification_list_panel, bg="#111923", highlightthickness=0, bd=0)
+        self.notifications_canvas.grid(row=0, column=0, sticky="nsew", padx=(5, 0), pady=5)
+        notifications_scrollbar = tk.Scrollbar(notification_list_panel, orient="vertical",
+                                               command=self.notifications_canvas.yview)
+        notifications_scrollbar.grid(row=0, column=1, sticky="ns", padx=(0, 5), pady=5)
+        self.notifications_canvas.configure(yscrollcommand=notifications_scrollbar.set)
+        self.notifications_list = tk.Frame(self.notifications_canvas, bg="#111923")
+        self.notifications_window = self.notifications_canvas.create_window(
+            (0, 0), window=self.notifications_list, anchor="nw"
+        )
+        self.notifications_list.bind(
+            "<Configure>", lambda event: self.notifications_canvas.configure(
+                scrollregion=self.notifications_canvas.bbox("all")
+            )
+        )
+        self.notifications_canvas.bind(
+            "<Configure>", lambda event: self.notifications_canvas.itemconfigure(
+                self.notifications_window, width=event.width
+            )
+        )
+        self.notifications_pane.grid_remove()
         self.right_pane.grid_remove()
         self._draw_right_sidebar_toggle()
         self._apply_panel_sizes()
@@ -839,6 +885,7 @@ class JarvisHUD(tk.Frame):
     def _show_dashboard(self):
         self._set_active_nav("home")
         self.right_pane.grid_remove()
+        self.notifications_pane.grid_remove()
         if self.dashboard_sidebar_open:
             self.dashboard_right.grid(row=0, column=3, sticky="nsew")
         else:
@@ -848,11 +895,82 @@ class JarvisHUD(tk.Frame):
     def _show_conversation(self):
         self._set_active_nav("chat")
         self.dashboard_right.grid_remove()
+        self.notifications_pane.grid_remove()
         self.dashboard_sidebar_open = True
         self.right_pane.grid(row=0, column=3, sticky="nsew")
         self._draw_right_sidebar_toggle()
         self._apply_panel_sizes()
         self._focus_conversation()
+
+    def _show_email_notifications(self):
+        self._set_active_nav("notifications")
+        self.right_pane.grid_remove()
+        self.dashboard_right.grid_remove()
+        self.dashboard_sidebar_open = True
+        self.notifications_pane.grid(row=0, column=3, sticky="nsew")
+        self._draw_right_sidebar_toggle()
+        self._apply_panel_sizes()
+        self._refresh_email_notifications()
+
+    def _refresh_email_notifications(self):
+        self.btn_notifications_refresh.configure(state="disabled")
+        self.lbl_notifications_count.configure(text="Checking Gmail…")
+
+        def fetch():
+            try:
+                from jarvis.mail import fetch_recent_emails
+                emails, error = fetch_recent_emails(max_results=10, unread_only=True)
+            except Exception:
+                logger.exception("Could not load Gmail notifications")
+                emails, error = [], "Unable to access Gmail. Check the connection and try again."
+            try:
+                self.root.after(0, lambda: self._render_email_notifications(emails, error))
+            except tk.TclError:
+                pass
+
+        threading.Thread(target=fetch, daemon=True).start()
+
+    def _render_email_notifications(self, emails, error=None):
+        self.btn_notifications_refresh.configure(state="normal")
+        for child in self.notifications_list.winfo_children():
+            child.destroy()
+
+        if error:
+            self.lbl_notifications_count.configure(text="Not connected" if "not connected" in error.casefold() else "Unavailable")
+            message = (
+                "Connect Gmail by placing your Google OAuth client file at ~/.jarvis/credentials.json, "
+                "then refresh. Jarvis requests read-only access."
+                if "not connected" in error.casefold()
+                else error
+            )
+            tk.Label(self.notifications_list, text=message, justify="left", wraplength=300,
+                     font=("Helvetica Neue", 10), fg="#A8C9D8", bg="#111923",
+                     padx=14, pady=18).pack(fill="x", anchor="w")
+            return
+
+        count = len(emails)
+        self.lbl_notifications_count.configure(text=f"{count} unread" if count else "Up to date")
+        if not emails:
+            tk.Label(self.notifications_list, text="You're all caught up.",
+                     font=("Helvetica Neue", 10), fg="#8BA8B6", bg="#111923",
+                     padx=14, pady=18).pack(fill="x", anchor="w")
+            return
+
+        for email in emails:
+            card = self._rounded_panel(self.notifications_list, "#151F2A", "#2A3A48")
+            card.pack(fill="x", padx=7, pady=5)
+            tk.Label(card, text=email["sender"], font=("Helvetica Neue", 9, "bold"),
+                     fg="#6DD8E8", bg="#151F2A", anchor="w", wraplength=300,
+                     justify="left").pack(fill="x", padx=11, pady=(9, 2))
+            tk.Label(card, text=email["subject"], font=("Helvetica Neue", 10, "bold"),
+                     fg="#E1EEF3", bg="#151F2A", anchor="w", wraplength=300,
+                     justify="left").pack(fill="x", padx=11, pady=2)
+            tk.Label(card, text=email["date"], font=("Helvetica Neue", 8),
+                     fg="#7894A3", bg="#151F2A", anchor="w", wraplength=300,
+                     justify="left").pack(fill="x", padx=11, pady=2)
+            tk.Label(card, text=email["snippet"], font=("Helvetica Neue", 9),
+                     fg="#A8C9D8", bg="#151F2A", anchor="w", wraplength=300,
+                     justify="left").pack(fill="x", padx=11, pady=(2, 10))
 
     def _set_active_nav(self, active_icon):
         self.active_nav_icon = active_icon
@@ -1235,6 +1353,13 @@ class JarvisHUD(tk.Frame):
                                fill=color, width=stroke, capstyle="round", joinstyle="round")
             for x in (-4, 0, 4):
                 canvas.create_oval(cx+x-1, cy-2, cx+x+1, cy, fill=color, outline=color)
+        elif name == "notifications":
+            canvas.create_arc(cx-8, cy-9, cx+8, cy+8, start=0, extent=180,
+                              style="arc", outline=color, width=stroke)
+            canvas.create_line(cx-8, cy, cx-8, cy+5, cx-11, cy+8,
+                               cx+11, cy+8, cx+8, cy+5, cx+8, cy,
+                               fill=color, width=stroke, capstyle="round", joinstyle="round")
+            canvas.create_oval(cx-2, cy+9, cx+2, cy+12, fill=color, outline=color)
         elif name == "attach":
             canvas.create_line(cx+5, cy-8, cx-4, cy+1, cx-4, cy+6, cx, cy+9,
                                cx+4, cy+7, cx+10, cy+1, fill=color, width=stroke,
@@ -1385,7 +1510,10 @@ class JarvisHUD(tk.Frame):
         self._apply_panel_sizes()
     def _toggle_right_sidebar(self):
         """Show or hide the active right pane without flushing the Tk event queue."""
-        active_panel = self.right_pane if self.active_nav_icon == "chat" else self.dashboard_right
+        active_panel = {
+            "chat": self.right_pane,
+            "notifications": self.notifications_pane,
+        }.get(self.active_nav_icon, self.dashboard_right)
         is_open = active_panel.winfo_manager() == "grid"
         self.dashboard_sidebar_open = not is_open
         if is_open:
@@ -1417,6 +1545,7 @@ class JarvisHUD(tk.Frame):
             ("center_pane", home_width),
             ("right_pane", chat_width),
             ("dashboard_right", chat_width),
+            ("notifications_pane", chat_width),
         ):
             panel = getattr(self, panel_name, None)
             if panel is not None:

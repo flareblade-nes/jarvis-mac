@@ -10,6 +10,7 @@ A desktop voice assistant with a Tkinter HUD, ambient wake-word voice capture, c
 - Use a configured Groq API, or automatically use the first installed model from a running local Ollama server when no Groq key is configured.
 - Read supported text, code, and PDF files; inspect the current screen with a local Ollama vision model, falling back to local OCR when Tesseract is installed.
 - Open macOS applications, capture screenshots, create Apple Reminders, adjust system volume, and access Gmail after OAuth is configured.
+- Show read-only unread email previews in a Notifications tab and summarize recent or unread email in chat when asked.
 - Run local calculations, report system and disk status, read the macOS clipboard on request, save/read notes in `~/.jarvis/notes.md`, and set/cancel in-process timers and timed reminders.
 - Retrieve current weather and today's forecast for a named city using Open-Meteo. Its free API requires no key for non-commercial use; see the [API documentation](https://open-meteo.com/en/docs) and [usage terms](https://open-meteo.com/en/pricing).
 
@@ -43,7 +44,7 @@ The launcher calls `jarvis.main:main`. The optional intro animation uses `ffplay
 
 ## Configuration and credentials
 
-Runtime settings are stored in `~/.jarvis/config.json`; the Settings window edits them. The Groq API key is read from the project's `.env` file as `GROQ_API_KEY`. Gmail OAuth requires a Google OAuth client file and creates a local token file when authorized. Keep `.env`, OAuth credentials, OAuth tokens, and personal memory files private; never commit them.
+Runtime settings are stored in `~/.jarvis/config.json`; the Settings window edits them. The Groq API key is read from the project's `.env` file as `GROQ_API_KEY`. Gmail uses read-only OAuth; place a Google OAuth client file at `~/.jarvis/credentials.json` or in the project root as `credentials.json`, then refresh the Notifications tab to connect. OAuth tokens stay in `~/.jarvis/`. Keep `.env`, OAuth credentials, OAuth tokens, and personal memory files private; never commit them.
 
 The speaker looks for local ONNX voice files under `~/.jarvis/models/`. Large voice models and user-specific audio are not included in source control; obtain or provision them there. `jarvis/assets/intro.mp4` is the optional intro animation.
 

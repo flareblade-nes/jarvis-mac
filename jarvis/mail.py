@@ -1,14 +1,24 @@
 import os
 import re
 import html
+from pathlib import Path
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 
 SCOPES = ['https://www.googleapis.com/auth/gmail.readonly']
-CREDENTIALS_PATH = os.path.expanduser('~/.jarvis/credentials.json')
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+CREDENTIALS_PATHS = (
+    Path(os.path.expanduser(os.environ.get('JARVIS_GOOGLE_CREDENTIALS', '~/.jarvis/credentials.json'))),
+    Path(os.path.expanduser('~/.config/jarvis-mac/credentials.json')),
+    PROJECT_ROOT / 'credentials.json',
+)
 TOKEN_PATH = os.path.expanduser('~/.jarvis/token.json')
+
+
+def _credentials_path():
+    return next((path for path in CREDENTIALS_PATHS if path.is_file()), None)
 
 def get_gmail_service():
     creds = None
@@ -18,10 +28,12 @@ def get_gmail_service():
         if creds and creds.expired and creds.refresh_token:
             creds.refresh(Request())
         else:
-            if not os.path.exists(CREDENTIALS_PATH):
+            credentials_path = _credentials_path()
+            if not credentials_path:
                 return None
-            flow = InstalledAppFlow.from_client_secrets_file(CREDENTIALS_PATH, SCOPES)
+            flow = InstalledAppFlow.from_client_secrets_file(str(credentials_path), SCOPES)
             creds = flow.run_local_server(port=0)
+        os.makedirs(os.path.dirname(TOKEN_PATH), exist_ok=True)
         with open(TOKEN_PATH, 'w') as token:
             token.write(creds.to_json())
     return build('gmail', 'v1', credentials=creds)
@@ -35,39 +47,46 @@ def clean_snippet(text):
     text = re.sub(r'https?://[^\s]+', '[Link Attachment]', text)
     return text
 
-def read_recent_emails(max_results=3, unread_only=False):
-    service = get_gmail_service()
-    if not service:
-        return "Gmail credentials not found. Please verify ~/.jarvis/credentials.json is configured."
-
+def fetch_recent_emails(max_results=10, unread_only=True):
     try:
+        service = get_gmail_service()
+        if not service:
+            return [], "Gmail is not connected. Add Google OAuth credentials at ~/.jarvis/credentials.json, then refresh."
+
         query_filter = 'is:unread' if unread_only else ''
         results = service.users().messages().list(userId='me', q=query_filter, maxResults=max_results).execute()
         messages = results.get('messages', [])
-
-        if not messages:
-            state = "unread" if unread_only else "recent"
-            return f"You have no {state} emails in your inbox, sir."
-
-        summaries = []
-        for i, msg in enumerate(messages, 1):
+        emails = []
+        for msg in messages:
             txt = service.users().messages().get(userId='me', id=msg['id'], format='metadata').execute()
             headers = txt.get('payload', {}).get('headers', [])
-            
-            subject = "No Subject"
-            sender = "Unknown Sender"
-            for h in headers:
-                if h['name'] == 'Subject':
-                    subject = html.unescape(h['value']).strip() or "No Subject"
-                elif h['name'] == 'From':
-                    sender = h['value'].split('<')[0].strip().replace('"', '')
-
-            raw_snippet = txt.get('snippet', '')
-            snippet = clean_snippet(raw_snippet)
-            
-            summaries.append(f"\n[{i}] SENDER: {sender}\n    SUBJECT: {subject}\n    BRIEF: {snippet}")
-
-        label = "unread" if unread_only else "most recent"
-        return f"Retrieved {len(messages)} {label} email(s):" + "".join(summaries)
+            headers = {header.get('name', '').casefold(): header.get('value', '') for header in headers}
+            sender = headers.get('from', 'Unknown sender').split('<')[0].strip().replace('"', '')
+            emails.append({
+                'id': msg['id'],
+                'sender': sender or 'Unknown sender',
+                'subject': html.unescape(headers.get('subject', '')).strip() or 'No subject',
+                'date': headers.get('date', ''),
+                'snippet': clean_snippet(txt.get('snippet', '')),
+            })
+        return emails, None
     except Exception as e:
-        return f"Error accessing email service: {e}"
+        return [], f"Unable to access Gmail: {e}"
+
+
+def read_recent_emails(max_results=3, unread_only=False):
+    emails, error = fetch_recent_emails(max_results=max_results, unread_only=unread_only)
+    if error:
+        if "not connected" in error.casefold():
+            return "Gmail isn't connected yet, sir. Add your Google OAuth client file and I'll be able to read your mail."
+        return error
+    if not emails:
+        state = "unread" if unread_only else "recent"
+        return f"You have no {state} emails in your inbox, sir."
+
+    summaries = [
+        f"{email['sender']} sent {email['subject']}. {email['snippet']}"
+        for email in emails
+    ]
+    label = "unread" if unread_only else "recent"
+    return f"You have {len(emails)} {label} email{'s' if len(emails) != 1 else ''}. " + " ".join(summaries)
