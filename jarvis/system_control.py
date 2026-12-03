@@ -1,6 +1,7 @@
 import platform
 import subprocess
 import os
+import re
 
 APP_MAP = {
     # System Preferences & Core Tools
@@ -112,3 +113,122 @@ def open_application(app_name):
         return f"Launching {target_app} on Windows, sir."
 
     return f"Launching {target_app}."
+
+
+def _run_ui_script(script, *arguments):
+    try:
+        result = subprocess.run(
+            ["osascript", "-e", script, *arguments], capture_output=True, text=True, timeout=12,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, str(exc)
+    if result.returncode:
+        error = result.stderr.strip()
+        if "not allowed assistive access" in error.casefold() or "assistive access" in error.casefold():
+            return False, "Allow Jarvis under System Settings > Privacy & Security > Accessibility, then try again."
+        return False, error or "The app did not complete that action."
+    return True, result.stdout.strip()
+
+
+def _type_into_app(text, app_name=""):
+    script = '''on run argv
+set appName to item 1 of argv
+set textToType to item 2 of argv
+tell application "System Events"
+    if appName is not "" then tell process appName to set frontmost to true
+    delay 0.25
+    keystroke textToType
+end tell
+end run'''
+    ok, detail = _run_ui_script(script, app_name, text)
+    if ok:
+        return f"Typed into {app_name}." if app_name else "Typed into the active app."
+    return f"I couldn't type into the app. {detail}"
+
+
+def _click_button(button_name, app_name=""):
+    if re.search(r"\b(send|delete|remove|purchase|buy|pay|transfer|submit|post|publish|confirm)\b", button_name, re.I):
+        return f"I won't click the {button_name} button through a generic app-control command. That action needs a specific confirmation step."
+    script = '''on run argv
+set appName to item 1 of argv
+set targetName to item 2 of argv
+tell application "System Events"
+    if appName is not "" then tell process appName to set frontmost to true
+    tell (first process whose frontmost is true)
+        if not (exists front window) then error "No active app window"
+        click (first button of front window whose name is targetName)
+    end tell
+end tell
+end run'''
+    ok, detail = _run_ui_script(script, app_name, button_name)
+    if ok:
+        return f"Clicked {button_name} in {app_name or 'the active app'}."
+    return f"I couldn't find or click {button_name}. {detail}"
+
+
+def _press_key(key_spec, app_name=""):
+    parts = [part.strip().casefold() for part in key_spec.split("+") if part.strip()]
+    modifiers = {"cmd": "command down", "command": "command down", "shift": "shift down",
+                 "option": "option down", "alt": "option down", "control": "control down", "ctrl": "control down"}
+    key_codes = {"return": 36, "enter": 36, "tab": 48, "escape": 53, "esc": 53,
+                 "backspace": 51, "delete": 51, "forward delete": 117, "up": 126,
+                 "down": 125, "left": 123, "right": 124, "home": 115, "end": 119,
+                 "page up": 116, "page down": 121}
+    key = parts[-1] if parts else ""
+    modifier_list = [modifiers[item] for item in parts[:-1] if item in modifiers]
+    if key not in key_codes and len(key) != 1:
+        return "That key isn't supported yet. Try a letter, Return, Tab, Escape, or an arrow key."
+    if key in {"return", "enter"} and app_name.casefold() in {
+        "mail", "messages", "message", "google chrome", "chrome", "safari", "opera", "opera gx",
+    }:
+        return "I won't press Return in a messaging or browser app through a generic command because it could send or submit something."
+    modifier_clause = " using {" + ", ".join(modifier_list) + "}" if modifier_list else ""
+    script = '''on run argv
+set appName to item 1 of argv
+set keyName to item 2 of argv
+tell application "System Events"
+    if appName is not "" then tell process appName to set frontmost to true
+    if keyName is "" then error "Missing key"
+    if keyName is "character" then
+        keystroke (item 3 of argv)MODIFIER_CLAUSE
+    else
+        key code (item 3 of argv as integer)MODIFIER_CLAUSE
+    end if
+end tell
+end run'''.replace("MODIFIER_CLAUSE", modifier_clause)
+    key_value = str(key_codes[key]) if key in key_codes else key
+    args = [app_name, "character" if key not in key_codes else "special", key_value]
+    ok, detail = _run_ui_script(script, *args)
+    if ok:
+        return f"Pressed {key_spec} in {app_name or 'the active app'}."
+    return f"I couldn't press {key_spec}. {detail}"
+
+
+def handle_system_command(query):
+    """Run an explicit, limited macOS app-control command; otherwise return None."""
+    if platform.system() != "Darwin":
+        return None
+    q = query.strip()
+    match = re.fullmatch(r"(?:switch to|activate) (?:the )?(.+)", q, re.I)
+    if match:
+        return open_application(match.group(1).strip())
+    match = re.fullmatch(r"type [\"'](.+)[\"'](?: (?:in|into) (?:the )?(.+))?", q, re.I | re.S)
+    if match:
+        app_name = match.group(2).strip() if match.group(2) else ""
+        if app_name:
+            opened = open_application(app_name)
+            if opened.startswith("Unable to locate"):
+                return opened
+        return _type_into_app(match.group(1), app_name)
+    match = re.fullmatch(r"click (?:the )?(.+?) button(?: in (?:the )?(.+))?", q, re.I)
+    if match:
+        return _click_button(match.group(1).strip(), match.group(2).strip() if match.group(2) else "")
+    match = re.fullmatch(r"press (?:the )?(.+?)(?: key)?(?: in (?:the )?(.+))?", q, re.I)
+    if match:
+        app_name = match.group(2).strip() if match.group(2) else ""
+        if app_name:
+            opened = open_application(app_name)
+            if opened.startswith("Unable to locate"):
+                return opened
+        return _press_key(match.group(1).strip(), app_name)
+    return None
