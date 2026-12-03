@@ -3,6 +3,48 @@ import subprocess
 import os
 import re
 
+
+def request_accessibility_permission():
+    """Ask macOS to prompt for Accessibility access for the current process."""
+    if platform.system() != "Darwin":
+        return True
+    try:
+        import ctypes
+
+        application_services = ctypes.CDLL(
+            "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices"
+        )
+        core_foundation = ctypes.CDLL(
+            "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
+        )
+        prompt_key = ctypes.c_void_p.in_dll(application_services, "kAXTrustedCheckOptionPrompt").value
+        prompt_value = ctypes.c_void_p.in_dll(core_foundation, "kCFBooleanTrue").value
+        keys = (ctypes.c_void_p * 1)(prompt_key)
+        values = (ctypes.c_void_p * 1)(prompt_value)
+        create_dictionary = core_foundation.CFDictionaryCreate
+        create_dictionary.restype = ctypes.c_void_p
+        create_dictionary.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p),
+            ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p,
+        ]
+        options = create_dictionary(None, keys, values, 1, None, None)
+        if not options:
+            return None
+        is_trusted = application_services.AXIsProcessTrustedWithOptions
+        is_trusted.argtypes = [ctypes.c_void_p]
+        is_trusted.restype = ctypes.c_bool
+        trusted = bool(is_trusted(options))
+        core_foundation.CFRelease.argtypes = [ctypes.c_void_p]
+        core_foundation.CFRelease(options)
+        return trusted
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+def open_accessibility_settings():
+    if platform.system() == "Darwin":
+        subprocess.Popen(["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"])
+
 APP_MAP = {
     # System Preferences & Core Tools
     "system preferences": "System Preferences",
