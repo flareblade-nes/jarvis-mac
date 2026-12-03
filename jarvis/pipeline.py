@@ -341,6 +341,7 @@ class VoicePipeline:
         idle_last_speech = 0.0
         idle_candidate_started = False
         candidate_future = None
+        speech_candidate = []
         noise_floor_rms = 18.0
         while not self._ambient_stop.is_set():
             try:
@@ -359,14 +360,19 @@ class VoicePipeline:
                         noise_floor_rms = (noise_floor_rms * 0.96) + (rms * 0.04)
                     if self._ambient_continuous:
                         if rms >= speech_threshold:
-                            recording = True
-                            capture = [chunk.copy()]
-                            capture_started = True
-                            capture_started_at = now
-                            last_speech_at = now
-                            speech_active = True
-                            if self._ambient_speech_callback:
-                                self._ambient_speech_callback(True)
+                            speech_candidate.append(chunk.copy())
+                            if len(speech_candidate) >= 2:
+                                recording = True
+                                capture = speech_candidate
+                                speech_candidate = []
+                                capture_started = True
+                                capture_started_at = now
+                                last_speech_at = now
+                                speech_active = True
+                                if self._ambient_speech_callback:
+                                    self._ambient_speech_callback(True)
+                        else:
+                            speech_candidate = []
                         continue
 
                     if candidate_future is not None and candidate_future.done():
