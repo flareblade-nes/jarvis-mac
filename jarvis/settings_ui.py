@@ -96,6 +96,14 @@ def open_settings(parent_root, on_save_callback=None):
     ent_callsign.pack(fill="x", pady=(0, 14), ipady=4)
     ent_callsign.insert(0, config.get("call_sign", "sir"))
 
+    tk.Label(content, text="Assistant persona", font=("Helvetica Neue", 9, "bold"), fg="#A7B5C0", bg="#101720").pack(anchor="w", pady=(0, 4))
+    persona_var = tk.StringVar(value="IRL" if config.get("assistant_persona", "mcu") == "irl" else "MCU")
+    persona_menu = ttk.Combobox(
+        content, textvariable=persona_var, values=("MCU", "IRL"), state="readonly",
+        font=("Helvetica Neue", 10),
+    )
+    persona_menu.pack(fill="x", pady=(0, 14))
+
     # Field 3: HUD Accent Hex Color
     tk.Label(content, text="Accent color", font=("Helvetica Neue", 9, "bold"), fg="#A7B5C0", bg="#101720").pack(anchor="w", pady=(0, 4))
     ent_accent = tk.Entry(content, bg="#0B1118", fg="#FFFFFF", font=("Helvetica Neue", 11), relief="flat", highlightthickness=1, highlightbackground="#344654", insertbackground="#72C8D2")
@@ -271,6 +279,7 @@ def open_settings(parent_root, on_save_callback=None):
             **config,
             "user_name": ent_user.get().strip() or "Nesplayzzz",
             "call_sign": ent_callsign.get().strip() or "sir",
+            "assistant_persona": persona_var.get().casefold(),
             "hud_accent_color": accent_color.upper(),
             "avatar_path": ent_avatar.get().strip(),
             "chat_font_family": chat_font_var.get().strip() or "Georgia",
