@@ -322,7 +322,7 @@ class JarvisHUD(tk.Frame):
                  fg="#64899C", bg="#151F2A").pack(anchor="w", padx=9, pady=(8, 4))
         keycap = tk.Frame(voice_hint, bg="#253543", highlightthickness=1, highlightbackground="#28617A")
         keycap.pack(anchor="w", padx=8, pady=(0, 8))
-        self.voice_mode_label = tk.Label(keycap, text="◉  ALWAYS LISTENING", font=("Helvetica Neue", 8, "bold"),
+        self.voice_mode_label = tk.Label(keycap, text="◉  MIC READY · SPEAK ANYTIME", font=("Helvetica Neue", 8, "bold"),
                  fg=accent, bg="#253543", padx=7, pady=4)
         self.voice_mode_label.pack()
 
@@ -685,12 +685,12 @@ class JarvisHUD(tk.Frame):
                 return
             continuous = self.config_data.get("continuous_listening", True)
             self._update_status(
-                "ALWAYS LISTENING · SPEAK ANYTIME" if continuous else "READY · SAY JARVIS OR HEY JARVIS",
+                "MIC READY · SPEAK ANYTIME" if continuous else "READY · SAY JARVIS OR HEY JARVIS",
                 "#5CE1E6", "#344654"
             )
             if hasattr(self, "voice_mode_label"):
                 self.voice_mode_label.configure(
-                    text="◉  ALWAYS LISTENING" if continuous else "◉  SAY JARVIS"
+                    text="◉  MIC READY · SPEAK ANYTIME" if continuous else "◉  SAY JARVIS"
                 )
         self.root.after(0, update_ready)
 
@@ -700,6 +700,11 @@ class JarvisHUD(tk.Frame):
                 return
             self._ambient_activity_generation += 1
             self.ambient_voice_active = bool(active)
+            if self.config_data.get("continuous_listening", True):
+                if active:
+                    self._update_status("LISTENING · SPEAK YOUR REQUEST", "#FF5F56", "#FF5F56")
+                else:
+                    self._update_status("MIC READY · SPEAK ANYTIME", "#5CE1E6", "#344654")
         self.root.after(0, update_activity)
 
     def _on_ambient_transcript(self, transcript):
@@ -1473,7 +1478,7 @@ class JarvisHUD(tk.Frame):
             self._draw_hud()
             self._animate_status_pulse()
             if time.monotonic() - self._animation_started_at >= self._boot_duration and self._status_text.startswith("STARTING"):
-                ready_text = "ALWAYS LISTENING · SPEAK ANYTIME" if self.config_data.get("continuous_listening", True) else "READY · SAY JARVIS OR HEY JARVIS"
+                ready_text = "MIC READY · SPEAK ANYTIME" if self.config_data.get("continuous_listening", True) else "READY · SAY JARVIS OR HEY JARVIS"
                 self._update_status(ready_text, "#5CE1E6", "#344654")
             # The reactor is a full-resolution Pillow render. A slower cadence
             # leaves the Tk event loop responsive to buttons and text input.
