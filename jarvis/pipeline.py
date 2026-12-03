@@ -290,14 +290,16 @@ class VoicePipeline:
         on_wake=None,
         on_speech_activity=None,
         on_ready=None,
+        continuous=True,
     ) -> None:
-        """Listen for Hey Jarvis on the existing mic stream, then endpoint speech."""
+        """Listen for speech or a wake word on the existing mic stream."""
         if self._ambient_enabled:
             return
         self._ambient_callback = on_transcript
         self._ambient_wake_callback = on_wake
         self._ambient_speech_callback = on_speech_activity
         self._ambient_ready_callback = on_ready
+        self._ambient_continuous = bool(continuous)
         self._ambient_enabled = True
         self._ambient_stop.clear()
         self._ambient_stt_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jarvis-wake-stt")
@@ -305,15 +307,17 @@ class VoicePipeline:
         self._ambient_thread.start()
 
     def _ambient_loop(self) -> None:
-        try:
-            from jarvis.wakeword import WakeWordDetector
-            detector = WakeWordDetector()
-        except Exception as exc:
-            self._ambient_enabled = False
-            logger.exception("Ambient wake-word setup failed: %s", exc)
-            return
+        detector = None
+        if not self._ambient_continuous:
+            try:
+                from jarvis.wakeword import WakeWordDetector
+                detector = WakeWordDetector()
+            except Exception as exc:
+                self._ambient_enabled = False
+                logger.exception("Ambient wake-word setup failed: %s", exc)
+                return
 
-        logger.info("Ambient listening active; say Jarvis or Hey Jarvis")
+        logger.info("Ambient listening active (%s)", "continuous speech" if self._ambient_continuous else "wake word")
         # Wake detection starts immediately; warm Whisper independently so its
         # model load never blocks microphone frames or wake-word inference.
         def warm_stt():
@@ -349,6 +353,22 @@ class VoicePipeline:
                 chunk, frame_buffer = frame_buffer[:1280], frame_buffer[1280:]
                 now = time.monotonic()
                 if not recording:
+                    rms = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
+                    speech_threshold = max(AMBIENT_MIN_SPEECH_RMS, noise_floor_rms * 2.5)
+                    if rms < speech_threshold:
+                        noise_floor_rms = (noise_floor_rms * 0.96) + (rms * 0.04)
+                    if self._ambient_continuous:
+                        if rms >= speech_threshold:
+                            recording = True
+                            capture = [chunk.copy()]
+                            capture_started = True
+                            capture_started_at = now
+                            last_speech_at = now
+                            speech_active = True
+                            if self._ambient_speech_callback:
+                                self._ambient_speech_callback(True)
+                        continue
+
                     if candidate_future is not None and candidate_future.done():
                         try:
                             heard = (candidate_future.result() or "").strip()
@@ -384,7 +404,7 @@ class VoicePipeline:
                     if rms < speech_threshold:
                         noise_floor_rms = (noise_floor_rms * 0.96) + (rms * 0.04)
                     try:
-                        if not recording and detector.detect(chunk):
+                        if not recording and detector is not None and detector.detect(chunk):
                             recording = True
                             capture = []
                             idle_candidate = []
@@ -441,7 +461,7 @@ class VoicePipeline:
                     logger.info("Ambient listen window expired without speech; rearming wake word")
                     continue
 
-                if (capture_started and now - last_speech_at >= 0.18) or now - capture_started_at >= 12:
+                if (capture_started and now - last_speech_at >= 0.32) or now - capture_started_at >= 12:
                     audio = np.concatenate(capture) if capture else np.empty(0, dtype=np.int16)
                     recording = False
                     capture = []
@@ -467,6 +487,9 @@ class VoicePipeline:
     def stop_ambient(self) -> None:
         self._ambient_enabled = False
         self._ambient_stop.set()
+        if self._ambient_thread is not None and self._ambient_thread is not threading.current_thread():
+            self._ambient_thread.join(timeout=0.5)
+        self._ambient_thread = None
         if self._ambient_stt_executor is not None:
             self._ambient_stt_executor.shutdown(wait=False, cancel_futures=True)
             self._ambient_stt_executor = None
