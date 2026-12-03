@@ -127,6 +127,7 @@ class JarvisHUD(tk.Frame):
                 on_wake=self._on_ambient_wake,
                 on_speech_activity=self._on_ambient_speech_activity,
                 on_ready=self._on_ambient_ready,
+                continuous=self.config_data.get("continuous_listening", True),
             )
         except Exception:
             logger.exception("Could not enable ambient voice")
@@ -321,8 +322,9 @@ class JarvisHUD(tk.Frame):
                  fg="#64899C", bg="#151F2A").pack(anchor="w", padx=9, pady=(8, 4))
         keycap = tk.Frame(voice_hint, bg="#253543", highlightthickness=1, highlightbackground="#28617A")
         keycap.pack(anchor="w", padx=8, pady=(0, 8))
-        tk.Label(keycap, text="◉  HEY JARVIS", font=("Helvetica Neue", 8, "bold"),
-                 fg=accent, bg="#253543", padx=7, pady=4).pack()
+        self.voice_mode_label = tk.Label(keycap, text="◉  ALWAYS LISTENING", font=("Helvetica Neue", 8, "bold"),
+                 fg=accent, bg="#253543", padx=7, pady=4)
+        self.voice_mode_label.pack()
 
         # Left column: real configuration, file actions, and voice controls.
         self.left_pane = tk.Frame(body, bg="#0B1118")
@@ -678,9 +680,19 @@ class JarvisHUD(tk.Frame):
             self.ambient_voice_active = False
 
     def _on_ambient_ready(self):
-        self.root.after(0, lambda: self._update_status(
-            "READY · SAY JARVIS OR HEY JARVIS", "#5CE1E6", "#344654"
-        ) if not self.is_shutting_down else None)
+        def update_ready():
+            if self.is_shutting_down:
+                return
+            continuous = self.config_data.get("continuous_listening", True)
+            self._update_status(
+                "ALWAYS LISTENING · SPEAK ANYTIME" if continuous else "READY · SAY JARVIS OR HEY JARVIS",
+                "#5CE1E6", "#344654"
+            )
+            if hasattr(self, "voice_mode_label"):
+                self.voice_mode_label.configure(
+                    text="◉  ALWAYS LISTENING" if continuous else "◉  SAY JARVIS"
+                )
+        self.root.after(0, update_ready)
 
     def _on_ambient_speech_activity(self, active):
         def update_activity():
@@ -1461,7 +1473,8 @@ class JarvisHUD(tk.Frame):
             self._draw_hud()
             self._animate_status_pulse()
             if time.monotonic() - self._animation_started_at >= self._boot_duration and self._status_text.startswith("STARTING"):
-                self._update_status("READY · SAY JARVIS OR HEY JARVIS", "#5CE1E6", "#344654")
+                ready_text = "ALWAYS LISTENING · SPEAK ANYTIME" if self.config_data.get("continuous_listening", True) else "READY · SAY JARVIS OR HEY JARVIS"
+                self._update_status(ready_text, "#5CE1E6", "#344654")
             # The reactor is a full-resolution Pillow render. A slower cadence
             # leaves the Tk event loop responsive to buttons and text input.
             self.after(120, self._animate_reactor)
@@ -1820,7 +1833,18 @@ class JarvisHUD(tk.Frame):
 
     def _on_settings_saved(self, new_config):
         old_accent = str(self.config_data.get("hud_accent_color", "#5CE1E6")).casefold()
+        old_continuous = bool(self.config_data.get("continuous_listening", True))
         self.config_data = new_config
+        new_continuous = bool(new_config.get("continuous_listening", True))
+        if old_continuous != new_continuous and hasattr(self, "voice_pipeline"):
+            self.voice_pipeline.stop_ambient()
+            self.voice_pipeline.start_ambient(
+                on_transcript=self._on_ambient_transcript,
+                on_wake=self._on_ambient_wake,
+                on_speech_activity=self._on_ambient_speech_activity,
+                on_ready=self._on_ambient_ready,
+                continuous=new_continuous,
+            )
         active_thread = next((item for item in self.chat_threads if item["id"] == self.active_chat_id), None)
         if active_thread:
             active_thread["persona"] = new_config.get("assistant_persona", "mcu")
@@ -1979,7 +2003,8 @@ class JarvisHUD(tk.Frame):
             def _display_reply_and_speak():
                 accent = self.config_data.get("hud_accent_color", "#5CE1E6")
                 self._log_entry("J.A.R.V.I.S.", reply)
-                self._update_status("READY · SAY JARVIS OR HEY JARVIS", accent, "#344654")
+                ready_text = "ALWAYS LISTENING · SPEAK ANYTIME" if self.config_data.get("continuous_listening", True) else "READY · SAY JARVIS OR HEY JARVIS"
+                self._update_status(ready_text, accent, "#344654")
                 self.processing_lock = False
                 self._response_finished()
                 if not self.config_data.get("silent_mode", False) and not self._speech_interrupted:
