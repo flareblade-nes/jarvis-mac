@@ -206,6 +206,12 @@ def open_settings(parent_root, on_save_callback=None):
                    selectcolor="#0B1118", activebackground="#101720", activeforeground="#72C8D2",
                    highlightthickness=0).pack(anchor="w", pady=(0, 6))
 
+    continuous_listening_var = tk.BooleanVar(value=bool(config.get("continuous_listening", True)))
+    tk.Checkbutton(content, text="Always listen while Jarvis is open (no wake word)", variable=continuous_listening_var,
+                   font=("Helvetica Neue", 10), fg="#E4EDF2", bg="#101720",
+                   selectcolor="#0B1118", activebackground="#101720", activeforeground="#72C8D2",
+                   highlightthickness=0).pack(anchor="w", pady=(0, 6))
+
     intro_var = tk.BooleanVar(value=bool(config.get("enable_intro", True)))
     tk.Checkbutton(content, text="Play intro video on startup", variable=intro_var,
                    font=("Helvetica Neue", 10), fg="#E4EDF2", bg="#101720",
@@ -285,6 +291,7 @@ def open_settings(parent_root, on_save_callback=None):
             "chat_font_family": chat_font_var.get().strip() or "Georgia",
             "chat_font_size": max(10, min(20, chat_size_var.get())),
             "silent_mode": silent_mode_var.get(),
+            "continuous_listening": continuous_listening_var.get(),
             "enable_intro": intro_var.get(),
             "enable_outro": outro_var.get(),
             **{key: variable.get() for key, variable in panel_size_vars.items()},
