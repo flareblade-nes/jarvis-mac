@@ -29,6 +29,7 @@ DEFAULT_CONFIG = {
     "model": "openai/gpt-oss-120b",
     "reasoning_effort": "medium",
     "silent_mode": False,
+    "continuous_listening": True,
     "enable_intro": True,
     "enable_outro": True
 }
