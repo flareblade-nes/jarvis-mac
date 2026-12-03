@@ -17,6 +17,7 @@ CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 DEFAULT_CONFIG = {
     "user_name": "Nesplayzzz",
     "call_sign": "sir",
+    "assistant_persona": "mcu",
     "avatar_path": "",
     "hud_accent_color": "#5CE1E6",
     "chat_font_family": "Georgia",
