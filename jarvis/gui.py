@@ -23,7 +23,9 @@ try:
 except ImportError:
     def get_brain():
         class MockBrain:
+            conversation_history = []
             def ask(self, q): return "All systems nominal, sir."
+            def set_chat_context(self, chat_id): pass
         return MockBrain()
 
 try:
@@ -1819,6 +1821,11 @@ class JarvisHUD(tk.Frame):
     def _on_settings_saved(self, new_config):
         old_accent = str(self.config_data.get("hud_accent_color", "#5CE1E6")).casefold()
         self.config_data = new_config
+        active_thread = next((item for item in self.chat_threads if item["id"] == self.active_chat_id), None)
+        if active_thread:
+            active_thread["persona"] = new_config.get("assistant_persona", "mcu")
+            self._save_chat_threads()
+            self._refresh_chat_controls()
         accent = new_config.get("hud_accent_color", "#5CE1E6")
         self._recolor_accent(old_accent, accent)
         user_name = new_config.get("user_name", "Nesplayzzz")
