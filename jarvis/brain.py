@@ -54,12 +54,15 @@ except ImportError:
 
 try:
     from jarvis.system_control import open_application
+    from jarvis.system_control import handle_system_command
 except ImportError:
     try:
         from system_control import open_application
     except ImportError:
         def open_application(app_name):
             return f"System control module offline. Cannot launch {app_name}."
+    def handle_system_command(query):
+        return None
 
 try:
     from groq import Groq
@@ -117,6 +120,11 @@ class JarvisBrain:
     @classmethod
     def _system_prompt(cls, config: dict, user_name: str) -> str:
         prompt = config.get("system_prompt", f"You are JARVIS, a capable, personable AI assistant for {user_name}.")
+        prompt += (
+            "\n\nOn macOS, you can switch to apps, type quoted text into an active or named app, click a named button, "
+            "and press a supported key when the user explicitly asks. These controls require Jarvis Accessibility permission. "
+            "Do not claim an action succeeded unless the control reports success. Never use generic app controls to send, delete, pay, purchase, transfer, or publish; ask for a clear confirmation and use a purpose-specific flow."
+        )
         if cls._persona(config) == "mcu":
             prompt += (
                 f"\n\nThe user's MCU identity is Tony Stark, Iron Man, your boss. Address them naturally as Tony or sir. "
@@ -430,6 +438,11 @@ User asks: {action} this file."""
         if local_reply is not None:
             return local_reply
 
+        system_reply = handle_system_command(q)
+        if system_reply is not None:
+            self._append_to_history(q, system_reply)
+            return system_reply
+
         search_requested, news_search = self._web_search_mode(q)
         web_results: list[dict[str, str]] = []
         search_error = None
@@ -584,6 +597,12 @@ User asks: {action} this file."""
         local_reply = handle_free_command(q)
         if local_reply is not None:
             yield local_reply, True
+            return
+
+        system_reply = handle_system_command(q)
+        if system_reply is not None:
+            self._append_to_history(q, system_reply)
+            yield system_reply, True
             return
 
         search_requested, news_search = self._web_search_mode(q)
