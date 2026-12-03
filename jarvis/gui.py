@@ -2094,6 +2094,16 @@ class JarvisHUD(tk.Frame):
 
 def main():
     root = tk.Tk()
+    from jarvis.system_control import open_accessibility_settings, request_accessibility_permission
+    permission = request_accessibility_permission()
+    if permission is None and platform.system() == "Darwin":
+        from tkinter import messagebox
+        if messagebox.askyesno(
+            "Accessibility access",
+            "Jarvis needs Accessibility access to control apps. Open Privacy & Security settings?",
+            parent=root,
+        ):
+            open_accessibility_settings()
     app = JarvisHUD(master=root)
     root.mainloop()
 
