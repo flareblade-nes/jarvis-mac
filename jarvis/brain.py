@@ -82,6 +82,7 @@ class JarvisBrain:
         self.max_history_length = 20
         self._interrupt_event = threading.Event()
         self.active_persona = "mcu"
+        self.active_chat_id = "main"
         self.conversation_history = []
         self._switch_persona(load_config())
 
@@ -91,16 +92,24 @@ class JarvisBrain:
 
     def _switch_persona(self, config: dict) -> None:
         persona = self._persona(config)
-        if persona == self.active_persona and self.conversation_history:
+        if persona == self.active_persona and self.conversation_history and self._loaded_chat_id == self.active_chat_id:
             return
         self.active_persona = persona
-        path = os.path.expanduser(f"~/.jarvis/conversation_{persona}.json")
+        self._loaded_chat_id = self.active_chat_id
+        suffix = "" if self.active_chat_id == "main" else f"_{self.active_chat_id}"
+        path = os.path.expanduser(f"~/.jarvis/conversation_{persona}{suffix}.json")
         try:
             with open(path, "r", encoding="utf-8") as history_file:
                 history = json.load(history_file)
             self.conversation_history = history[-self.max_history_length * 2:]
         except (OSError, ValueError, TypeError):
             self.conversation_history = []
+
+    def set_chat_context(self, chat_id: str) -> None:
+        self.active_chat_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(chat_id)) or "main"
+        self.conversation_history = []
+        self._loaded_chat_id = ""
+        self._switch_persona(load_config())
 
     def interrupt(self):
         self._interrupt_event.set()
@@ -688,7 +697,8 @@ User asks: {action} this file."""
         self.conversation_history.append({"role": "assistant", "content": assistant_reply})
         if len(self.conversation_history) > self.max_history_length * 2:
             self.conversation_history = self.conversation_history[-self.max_history_length * 2:]
-        path = os.path.expanduser(f"~/.jarvis/conversation_{self.active_persona}.json")
+        suffix = "" if self.active_chat_id == "main" else f"_{self.active_chat_id}"
+        path = os.path.expanduser(f"~/.jarvis/conversation_{self.active_persona}{suffix}.json")
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8") as history_file:
