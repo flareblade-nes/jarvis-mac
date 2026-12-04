@@ -52,7 +52,7 @@ bash macos/build_app.sh
 open dist/Jarvis.app
 ```
 
-Launching with `python -m jarvis.main` runs under the terminal's macOS privacy identity, so Automation may be listed under Terminal rather than Jarvis. The app bundle includes the Apple Events usage description and requests control of System Events at launch. Rebuild it after changing the launcher or permission metadata.
+Launching with `python -m jarvis.main` runs under the terminal's macOS privacy identity, so Automation may be listed under Terminal rather than Jarvis. The app bundle includes the Apple Events usage description and requests control of System Events directly through macOS at launch. Rebuild it after changing the launcher or permission metadata.
 
 The launcher calls `jarvis.main:main`. The optional intro animation uses `ffplay` from FFmpeg; without it, the HUD still starts. Microphone access must be granted to the terminal or app running the assistant. PyAudio may require PortAudio development files when installing on a new Mac.
 
