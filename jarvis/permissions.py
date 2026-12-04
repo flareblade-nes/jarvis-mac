@@ -115,7 +115,8 @@ def request_startup_permissions(parent, preferences):
     if preferences.get("accessibility", True):
         request_accessibility_permission()
     if preferences.get("automation", True):
-        request_automation_permission()
+        if not request_automation_permission():
+            open_privacy_settings("automation")
     if preferences.get("screen_recording", True):
         granted = request_screen_recording_permission()
         if granted is False:
