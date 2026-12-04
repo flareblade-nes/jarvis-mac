@@ -50,8 +50,8 @@ def request_screen_recording_permission() -> bool | None:
         return None
 
 
-def request_media_permission(media_type: str) -> bool | None:
-    """Request macOS microphone or camera access through AVFoundation."""
+def request_media_permission(media_type: str, on_result=None) -> bool | None:
+    """Request macOS microphone or camera access without blocking the UI."""
     if platform.system() != "Darwin":
         return True
     try:
@@ -60,24 +60,23 @@ def request_media_permission(media_type: str) -> bool | None:
         device = AVFoundation.AVCaptureDevice
         status = device.authorizationStatusForMediaType_(media_type)
         if status != 0:
-            return status == 3
-
-        result = []
-        finished = threading.Event()
+            granted = status == 3
+            if on_result:
+                on_result(granted)
+            return granted
 
         def complete(granted):
-            result.append(bool(granted))
-            finished.set()
+            if on_result:
+                on_result(bool(granted))
 
         device.requestAccessForMediaType_completionHandler_(media_type, complete)
-        finished.wait()
-        return result[0] if result else False
+        return None
     except (ImportError, AttributeError, OSError):
         return None
 
 
 def request_automation_permission() -> bool | None:
-    """Ask macOS directly for Automation access to System Events."""
+    """Trigger macOS's Automation prompt for System Events."""
     if platform.system() != "Darwin":
         return True
     try:
@@ -132,6 +131,7 @@ def request_automation_permission() -> bool | None:
         return result.get("status") == 0
     except (AttributeError, OSError, subprocess.SubprocessError):
         return False
+
 
 def show_startup_permission_guide(parent, preferences):
     """Show manual grant steps for permissions macOS cannot prompt for directly."""
@@ -193,12 +193,29 @@ def request_startup_permissions(parent, preferences):
     except ImportError:
         AVFoundation = None
     if AVFoundation:
-        for key, media_type in (
+        media_requests = [
             ("microphone", AVFoundation.AVMediaTypeAudio),
             ("camera", AVFoundation.AVMediaTypeVideo),
-        ):
-            if preferences.get(key, True):
-                granted = request_media_permission(media_type)
-                if granted is False:
-                    open_privacy_settings(key)
+        ]
+        media_requests = [
+            (key, media_type) for key, media_type in media_requests
+            if preferences.get(key, True)
+        ]
+
+        def request_next_media(index=0):
+            if index >= len(media_requests):
+                return
+            key, media_type = media_requests[index]
+
+            def handle_result(granted):
+                def continue_requests():
+                    if not granted:
+                        open_privacy_settings(key)
+                    request_next_media(index + 1)
+
+                parent.after(0, continue_requests)
+
+            request_media_permission(media_type, on_result=handle_result)
+
+        request_next_media()
     show_startup_permission_guide(parent, preferences)
