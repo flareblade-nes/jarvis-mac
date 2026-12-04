@@ -8,12 +8,16 @@ from openwakeword.model import Model
 class WakeWordDetector:
     """On-device detector that consumes frames from the shared mic stream."""
 
-    def __init__(self, model_name="hey_jarvis", threshold=0.4):
+    def __init__(self, model_name="hey_jarvis", threshold=0.4, vad_threshold=0.5):
         self.model_name = model_name
         self.threshold = threshold
+        self.vad_threshold = vad_threshold
         self.last_confidence = 0.0
         openwakeword.utils.download_models()
-        self.model = Model(wakeword_models=[model_name], inference_framework="onnx")
+        self.model = Model(
+            wakeword_models=[model_name], vad_threshold=vad_threshold,
+            inference_framework="onnx",
+        )
 
     def detect(self, audio_int16):
         self.model.predict(audio_int16)
@@ -47,7 +51,10 @@ class WakeWordListener:
             print(f"[JARVIS WakeWord] Model check: {e}")
 
         # Initialize model
-        self.oww_model = Model(wakeword_models=[self.model_name], inference_framework="onnx")
+        self.oww_model = Model(
+            wakeword_models=[self.model_name], vad_threshold=0.5,
+            inference_framework="onnx",
+        )
 
     def _listen_loop(self):
         audio = pyaudio.PyAudio()
