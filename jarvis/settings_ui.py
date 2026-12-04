@@ -212,6 +212,51 @@ def open_settings(parent_root, on_save_callback=None):
                    selectcolor="#0B1118", activebackground="#101720", activeforeground="#72C8D2",
                    highlightthickness=0).pack(anchor="w", pady=(0, 6))
 
+    permission_defaults = {
+        "microphone": True, "accessibility": True, "screen_recording": True,
+        "camera": True, "files": True, "automation": True, "gmail": True,
+    }
+    permission_labels = (
+        ("microphone", "Microphone and voice input"),
+        ("accessibility", "Control apps with Accessibility"),
+        ("automation", "Automate apps"),
+        ("screen_recording", "Screen recording and screenshots"),
+        ("camera", "Camera"),
+        ("files", "Files and folders (Full Disk Access)"),
+        ("gmail", "Gmail account access (read, send, move to Trash)"),
+    )
+    saved_permissions = {**permission_defaults, **config.get("device_permissions", {})}
+    permission_vars = {
+        key: tk.BooleanVar(value=bool(saved_permissions.get(key, True)))
+        for key, _ in permission_labels
+    }
+    tk.Label(content, text="Device permissions", font=("Helvetica Neue", 15, "bold"),
+             fg="#E4EDF2", bg="#101720").pack(anchor="w", pady=(14, 5))
+    tk.Label(content, text="Choose which permissions Jarvis should request or guide you through when it opens.",
+             wraplength=520, justify="left", font=("Helvetica Neue", 9),
+             fg="#8FA2B4", bg="#101720").pack(anchor="w", pady=(0, 7))
+    for key, label in permission_labels:
+        tk.Checkbutton(content, text=label, variable=permission_vars[key],
+                       font=("Helvetica Neue", 10), fg="#E4EDF2", bg="#101720",
+                       selectcolor="#0B1118", activebackground="#101720",
+                       activeforeground="#72C8D2", highlightthickness=0).pack(anchor="w", pady=2)
+    privacy_name_to_key = {label: key for key, label in permission_labels}
+    privacy_choice = tk.StringVar(value=permission_labels[0][1])
+    privacy_row = tk.Frame(content, bg="#101720")
+    privacy_row.pack(fill="x", pady=(8, 14))
+    ttk.Combobox(privacy_row, textvariable=privacy_choice,
+                 values=[label for _, label in permission_labels], state="readonly",
+                 font=("Helvetica Neue", 9)).pack(side="left", fill="x", expand=True)
+
+    def _open_privacy_choice():
+        from jarvis.permissions import open_privacy_settings
+        open_privacy_settings(privacy_name_to_key[privacy_choice.get()])
+
+    tk.Button(privacy_row, text="Open macOS Settings", command=_open_privacy_choice,
+              font=("Helvetica Neue", 9, "bold"), bg="#1A2733", fg="#72C8D2",
+              activebackground="#293A48", relief="flat", padx=10, pady=5,
+              cursor="hand2").pack(side="left", padx=(8, 0))
+
     intro_var = tk.BooleanVar(value=bool(config.get("enable_intro", True)))
     tk.Checkbutton(content, text="Play intro video on startup", variable=intro_var,
                    font=("Helvetica Neue", 10), fg="#E4EDF2", bg="#101720",
@@ -292,6 +337,7 @@ def open_settings(parent_root, on_save_callback=None):
             "chat_font_size": max(10, min(20, chat_size_var.get())),
             "silent_mode": silent_mode_var.get(),
             "continuous_listening": continuous_listening_var.get(),
+            "device_permissions": {key: variable.get() for key, variable in permission_vars.items()},
             "enable_intro": intro_var.get(),
             "enable_outro": outro_var.get(),
             **{key: variable.get() for key, variable in panel_size_vars.items()},
