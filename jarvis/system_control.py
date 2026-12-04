@@ -399,6 +399,39 @@ def handle_system_command(query):
         app_name = match.group(1).strip().strip("\"'")
         query = match.group(2).strip().strip("\"'")
         return _browser_search(query, app_name=app_name)
+    match = re.fullmatch(
+        r"(?:please\s+)?(?:open|launch|start)\s+(.+?)\s+and\s+(?:type|write)\s+[\"'](.+?)[\"']",
+        q, re.I | re.S,
+    )
+    if match:
+        app_name, text = match.group(1).strip(), match.group(2)
+        opened = open_application(app_name)
+        if opened.startswith("Unable to") or opened.startswith("I couldn't"):
+            return opened
+        time.sleep(0.4)
+        return _type_into_app(text, app_name)
+    match = re.fullmatch(
+        r"(?:please\s+)?(?:open|launch|start)\s+(.+?)\s+and\s+click\s+(?:the\s+)?(.+?)\s+button",
+        q, re.I,
+    )
+    if match:
+        app_name, button = match.group(1).strip(), match.group(2).strip()
+        opened = open_application(app_name)
+        if opened.startswith("Unable to") or opened.startswith("I couldn't"):
+            return opened
+        time.sleep(0.4)
+        return _click_button(button, app_name)
+    match = re.fullmatch(
+        r"(?:please\s+)?(?:open|launch|start)\s+(.+?)\s+and\s+press\s+(?:the\s+)?(.+?)(?:\s+key)?",
+        q, re.I,
+    )
+    if match:
+        app_name, key = match.group(1).strip(), match.group(2).strip()
+        opened = open_application(app_name)
+        if opened.startswith("Unable to") or opened.startswith("I couldn't"):
+            return opened
+        time.sleep(0.4)
+        return _press_key(key, app_name)
     match = re.fullmatch(r"(?:search|google) (?:the )?(?:web|internet|browser) for (.+)", q, re.I)
     if match:
         return _browser_search(match.group(1).strip())
