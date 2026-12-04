@@ -97,6 +97,7 @@ class JarvisHUD(tk.Frame):
         self._animation_started_at = time.monotonic()
         self._boot_duration = 1.8
         self._status_text = ""
+        self.voice_session_active = False
         self._status_fg = "#5CE1E6"
         self._status_border = "#344654"
         
@@ -104,7 +105,7 @@ class JarvisHUD(tk.Frame):
 
         self.pack(fill="both", expand=True)
 
-        # Keep one continuous input stream for wake-word and speech capture.
+        # Keep one continuous input stream for hands-free speech capture.
         self.voice_pipeline = VoicePipeline(
             stt_model="tiny.en",
             vad_threshold=0.5,
@@ -128,6 +129,7 @@ class JarvisHUD(tk.Frame):
             self._start_ambient_voice()
         else:
             self._update_status("MICROPHONE OFF · ENABLE IN SETTINGS", "#FFB140", "#FFB140")
+            self.voice_mode_label.configure(text="◉  MICROPHONE OFF")
         if device_permissions.get("gmail", True):
             self.root.after_idle(self._connect_gmail)
         self.root.after_idle(lambda: self.root.attributes("-fullscreen", True))
@@ -321,7 +323,7 @@ class JarvisHUD(tk.Frame):
                  fg="#64899C", bg="#151F2A").pack(anchor="w", padx=9, pady=(8, 4))
         keycap = tk.Frame(voice_hint, bg="#253543", highlightthickness=1, highlightbackground="#28617A")
         keycap.pack(anchor="w", padx=8, pady=(0, 8))
-        self.voice_mode_label = tk.Label(keycap, text="◉  MIC READY · SPEAK ANYTIME", font=("Helvetica Neue", 8, "bold"),
+        self.voice_mode_label = tk.Label(keycap, text="◉  VOICE CHECK REQUIRED", font=("Helvetica Neue", 8, "bold"),
                  fg=accent, bg="#253543", padx=7, pady=4)
         self.voice_mode_label.pack()
 
@@ -682,20 +684,50 @@ class JarvisHUD(tk.Frame):
         def update_ready():
             if self.is_shutting_down:
                 return
-            continuous = self.config_data.get("continuous_listening", True)
             self._update_status(
-                "MIC READY · SPEAK ANYTIME" if continuous else "READY · SAY JARVIS OR HEY JARVIS",
+                "VOICE CHECK · SPEAK FOR 3 SECONDS",
                 "#5CE1E6", "#344654"
             )
             if hasattr(self, "voice_mode_label"):
                 self.voice_mode_label.configure(
-                    text="◉  MIC READY · SPEAK ANYTIME" if continuous else "◉  SAY JARVIS"
+                    text="◉  VOICE CHECK · SPEAK NOW"
                 )
         self.root.after(0, update_ready)
+
+    def _on_voice_setup(self, state):
+        def update_setup():
+            if self.is_shutting_down:
+                return
+            labels = {
+                "loading": ("LOADING LOCAL VOICE CHECK…", "◉  VOICE CHECK LOADING"),
+                "prompt": ("VOICE CHECK · SPEAK FOR 3 SECONDS", "◉  SPEAK FOR 3 SECONDS"),
+                "processing": ("VERIFYING YOUR VOICE…", "◉  VERIFYING VOICE"),
+                "ready": ("VOICE SAVED · SAY JARVIS ONCE", "◉  SAY JARVIS ONCE"),
+                "session_active": ("VOICE VERIFIED · SPEAK ANYTIME", "◉  VOICE VERIFIED"),
+                "not_recognized": ("VOICE DID NOT MATCH · IGNORED", "◉  VOICE NOT MATCHED"),
+                "unavailable": ("VOICE CHECK UNAVAILABLE · CHECK INTERNET", "◉  VOICE CHECK UNAVAILABLE"),
+            }
+            status, short_status = labels.get(state, labels["prompt"])
+            self.voice_session_active = state == "session_active" or (
+                self.voice_session_active and state == "not_recognized"
+            )
+            self._update_status(status, "#FFB140" if state in {"not_recognized", "unavailable"} else "#5CE1E6", "#344654")
+            if hasattr(self, "voice_mode_label"):
+                self.voice_mode_label.configure(text=short_status)
+            if state == "prompt":
+                self._log_entry(
+                    "System",
+                    "Voice check: please speak naturally for about three seconds. Your voice sample stays on this device for this app session."
+                )
+            elif state == "ready":
+                self._log_entry("System", "Voice saved for this session. Say Jarvis once, then speak normally without repeating the wake word.")
+        self.root.after(0, update_setup)
 
     def _start_ambient_voice(self):
         if not self.voice_pipeline._running:
             self._update_status("MICROPHONE ACCESS NEEDED", "#FFB140", "#FFB140")
+            if hasattr(self, "voice_mode_label"):
+                self.voice_mode_label.configure(text="◉  MICROPHONE ACCESS NEEDED")
             return
         try:
             self.voice_pipeline.start_ambient(
@@ -703,7 +735,7 @@ class JarvisHUD(tk.Frame):
                 on_wake=self._on_ambient_wake,
                 on_speech_activity=self._on_ambient_speech_activity,
                 on_ready=self._on_ambient_ready,
-                continuous=self.config_data.get("continuous_listening", True),
+                on_voice_setup=self._on_voice_setup,
             )
         except Exception:
             logger.exception("Could not enable ambient voice")
@@ -714,11 +746,8 @@ class JarvisHUD(tk.Frame):
                 return
             self._ambient_activity_generation += 1
             self.ambient_voice_active = bool(active)
-            if self.config_data.get("continuous_listening", True):
-                if active:
-                    self._update_status("LISTENING · SPEAK YOUR REQUEST", "#FF5F56", "#FF5F56")
-                else:
-                    self._update_status("MIC READY · SPEAK ANYTIME", "#5CE1E6", "#344654")
+            if active:
+                self._update_status("LISTENING · SPEAK YOUR REQUEST", "#FF5F56", "#FF5F56")
         self.root.after(0, update_activity)
 
     def _on_ambient_transcript(self, transcript):
@@ -1492,7 +1521,7 @@ class JarvisHUD(tk.Frame):
             self._draw_hud()
             self._animate_status_pulse()
             if time.monotonic() - self._animation_started_at >= self._boot_duration and self._status_text.startswith("STARTING"):
-                ready_text = "MIC READY · SPEAK ANYTIME" if self.config_data.get("continuous_listening", True) else "READY · SAY JARVIS OR HEY JARVIS"
+                ready_text = "VOICE ACTIVE · SPEAK ANYTIME" if self.voice_session_active else "VOICE READY · SAY JARVIS ONCE"
                 self._update_status(ready_text, "#5CE1E6", "#344654")
             # The reactor is a full-resolution Pillow render. A slower cadence
             # leaves the Tk event loop responsive to buttons and text input.
@@ -1852,14 +1881,12 @@ class JarvisHUD(tk.Frame):
 
     def _on_settings_saved(self, new_config):
         old_accent = str(self.config_data.get("hud_accent_color", "#5CE1E6")).casefold()
-        old_continuous = bool(self.config_data.get("continuous_listening", True))
         old_microphone = self.config_data.get("device_permissions", {}).get("microphone", True)
         old_gmail = self.config_data.get("device_permissions", {}).get("gmail", True)
         self.config_data = new_config
-        new_continuous = bool(new_config.get("continuous_listening", True))
         new_microphone = new_config.get("device_permissions", {}).get("microphone", True)
         new_gmail = new_config.get("device_permissions", {}).get("gmail", True)
-        if hasattr(self, "voice_pipeline") and (old_continuous != new_continuous or old_microphone != new_microphone):
+        if hasattr(self, "voice_pipeline") and old_microphone != new_microphone:
             self.voice_pipeline.stop_ambient()
             if old_microphone and not new_microphone:
                 self.voice_pipeline.stop()
@@ -1869,6 +1896,8 @@ class JarvisHUD(tk.Frame):
                 self._start_ambient_voice()
             else:
                 self._update_status("MICROPHONE OFF · ENABLE IN SETTINGS", "#FFB140", "#FFB140")
+                if hasattr(self, "voice_mode_label"):
+                    self.voice_mode_label.configure(text="◉  MICROPHONE OFF")
         if new_gmail and not old_gmail:
             self._connect_gmail()
         active_thread = next((item for item in self.chat_threads if item["id"] == self.active_chat_id), None)
@@ -2029,7 +2058,7 @@ class JarvisHUD(tk.Frame):
             def _display_reply_and_speak():
                 accent = self.config_data.get("hud_accent_color", "#5CE1E6")
                 self._log_entry("J.A.R.V.I.S.", reply)
-                ready_text = "ALWAYS LISTENING · SPEAK ANYTIME" if self.config_data.get("continuous_listening", True) else "READY · SAY JARVIS OR HEY JARVIS"
+                ready_text = "VOICE ACTIVE · SPEAK ANYTIME" if self.voice_session_active else "VOICE READY · SAY JARVIS ONCE"
                 self._update_status(ready_text, accent, "#344654")
                 self.processing_lock = False
                 self._response_finished()
