@@ -48,6 +48,22 @@ def request_screen_recording_permission() -> bool | None:
         return None
 
 
+def request_automation_permission() -> bool | None:
+    """Trigger macOS's Automation prompt for System Events, used for app control."""
+    if platform.system() != "Darwin":
+        return True
+    try:
+        # Opening the Automation pane alone does not ask macOS for permission.
+        subprocess.Popen(
+            ["osascript", "-e", 'tell application "System Events" to get name'],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return True
+    except OSError:
+        return False
+
+
 def show_startup_permission_guide(parent, preferences):
     """Show manual grant steps for permissions macOS cannot prompt for directly."""
     if platform.system() != "Darwin":
@@ -96,6 +112,8 @@ def request_startup_permissions(parent, preferences):
 
     if preferences.get("accessibility", True):
         request_accessibility_permission()
+    if preferences.get("automation", True):
+        request_automation_permission()
     if preferences.get("screen_recording", True):
         granted = request_screen_recording_permission()
         if granted is False:
