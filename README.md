@@ -9,12 +9,17 @@ A desktop voice assistant with a Tkinter HUD, ambient wake-word voice capture, c
 - Search the web for requested or current information and include source links.
 - Use a configured Groq API, or automatically use the first installed model from a running local Ollama server when no Groq key is configured.
 - Read supported text, code, and PDF files; inspect the current screen with a local Ollama vision model, falling back to local OCR when Tesseract is installed.
-- Open macOS applications, capture screenshots, create Apple Reminders, adjust system volume, and access Gmail after OAuth is configured.
-- Show read-only unread email previews in a Notifications tab and summarize recent or unread email in chat when asked.
+- Open macOS applications, search in the browser, prepare prompts in ChatGPT/Claude/Gemini/Copilot, search Spotify, open Photo Booth, prepare a QuickTime screen recording, capture screenshots, create Apple Reminders, and adjust system volume.
+- Show unread email previews in a Notifications tab and summarize recent or unread email in chat. Gmail can send mail or move a matching message to Trash after a separate confirmation.
+- Create new text, Markdown, Python, CSV, and JSON files and folders inside your home folder. Existing files are never overwritten by these commands.
 - Run local calculations, report system and disk status, read the macOS clipboard on request, save/read notes in `~/.jarvis/notes.md`, and set/cancel in-process timers and timed reminders.
 - Retrieve current weather and today's forecast for a named city using Open-Meteo. Its free API requires no key for non-commercial use; see the [API documentation](https://open-meteo.com/en/docs) and [usage terms](https://open-meteo.com/en/pricing).
 
 Local commands such as calculations, notes, clipboard reads, and timers are handled on-device and are not added to the language-model conversation history. Timers run only while Jarvis is open. Clipboard access, screen capture, volume, and Reminders integration require macOS permissions as prompted. Screen images are sent only to Ollama at the local computer; when no local vision model is available, Jarvis falls back to OCR, which only extracts visible text.
+
+### Device access and app commands
+
+At startup Jarvis requests promptable macOS access and shows links for permissions that must be enabled manually. Choose which access Jarvis should request or guide you through in Settings. macOS still controls whether access is granted; Full Disk Access and some privacy settings must be enabled by you. Example commands include `search browser for ...`, `prompt ChatGPT with "..."` (the prompt is entered for you to review and submit), `play ... on Spotify` (opens Spotify search), `create file ~/Desktop/hello.py with content: print('hello')`, and `create folder ~/Desktop/Project`. Opening Photo Booth and preparing a QuickTime recording may require you to complete a step in that app.
 
 ### Run language models without a paid API
 
@@ -44,7 +49,7 @@ The launcher calls `jarvis.main:main`. The optional intro animation uses `ffplay
 
 ## Configuration and credentials
 
-Runtime settings are stored in `~/.jarvis/config.json`; the Settings window edits them. The Groq API key is read from the project's `.env` file as `GROQ_API_KEY`. Gmail uses read-only OAuth; enable the Gmail API in Google Cloud and place a Google OAuth desktop client file at `~/.jarvis/credentials.json`, `~/.config/jarvis-mac/credentials.json`, or in the project root as `credentials.json`. Open Notifications, select **Connect Gmail**, and complete Google's consent screen. OAuth tokens stay in `~/.jarvis/`. Keep `.env`, OAuth credentials, OAuth tokens, and personal memory files private; never commit them.
+Runtime settings are stored in `~/.jarvis/config.json`; the Settings window edits them. The Groq API key is read from the project's `.env` file as `GROQ_API_KEY`. Gmail uses Google OAuth with read, send, and modify permissions; enable the Gmail API in Google Cloud and place a Google OAuth desktop client file at `~/Desktop/Important Files/client_secret_*.json`, `~/.jarvis/credentials.json`, `~/.config/jarvis-mac/credentials.json`, or in the project root as `credentials.json`. Open Notifications, select **Connect Gmail**, and review Google's consent screen. Existing read-only tokens need fresh consent before mail can be sent or moved to Trash. OAuth tokens stay in `~/.jarvis/` with restricted file permissions. Keep `.env`, OAuth credentials, OAuth tokens, and personal memory files private; never commit them.
 
 The speaker looks for local ONNX voice files under `~/.jarvis/models/`. Large voice models and user-specific audio are not included in source control; obtain or provision them there. `jarvis/assets/intro.mp4` is the optional intro animation.
 
