@@ -35,8 +35,10 @@ except ImportError:
         return {"user_name": "Tony Stark"}
 
 try:
-    from jarvis.mail import read_recent_emails
+    from jarvis.mail import handle_mail_command, read_recent_emails
 except ImportError:
+    def handle_mail_command(query):
+        return None
     def read_recent_emails(max_results=3, unread_only=False):
         return "Email module is currently offline."
 
@@ -45,6 +47,12 @@ try:
 except ImportError:
     def search_web(query, max_results=5, news=False):
         return [], "The web search module is unavailable."
+
+try:
+    from jarvis.actions import open_file_or_folder
+except ImportError:
+    def open_file_or_folder(path):
+        return f"I couldn't open {path}."
 
 try:
     from jarvis.free_tools import handle_free_command
@@ -400,6 +408,11 @@ User asks: {action} this file."""
             self._append_to_history(q, identity_reply)
             return identity_reply
 
+        mail_action_reply = handle_mail_command(q)
+        if mail_action_reply is not None:
+            self._append_to_history(q, mail_action_reply)
+            return mail_action_reply
+
         # 0. File Reading Commands (high priority, before app launch)
         file_result = self._handle_file_command(q, q_lower, user_name)
         if file_result is not None:
@@ -412,9 +425,13 @@ User asks: {action} this file."""
             q_lower = q.lower()
 
         # 1. Native Priority: App Launching
-        app_match = re.match(r'^(?:please\s+)?(?:open|launch|start|run)\s+(.+)$', q_lower)
+        app_match = re.match(r'^(?:please\s+)?(?:open|launch|start|run)\s+(.+)$', q, re.I)
         if app_match:
             target = app_match.group(1).strip()
+            if os.path.exists(os.path.expanduser(target)):
+                reply = open_file_or_folder(target)
+                self._append_to_history(q, reply)
+                return reply
             # Ignore email requests
             if not any(k in target for k in ["email", "emails", "mail", "inbox"]):
                 reply = open_application(target)
@@ -559,6 +576,12 @@ User asks: {action} this file."""
             yield identity_reply, True
             return
 
+        mail_action_reply = handle_mail_command(q)
+        if mail_action_reply is not None:
+            self._append_to_history(q, mail_action_reply)
+            yield mail_action_reply, True
+            return
+
         # Handle file commands first (non-streaming)
         file_result = self._handle_file_command(q, q_lower, user_name)
         if file_result is not None:
@@ -571,9 +594,14 @@ User asks: {action} this file."""
             q_lower = q.lower()
 
         # App launching (non-streaming)
-        app_match = re.match(r'^(?:please\s+)?(?:open|launch|start|run)\s+(.+)$', q_lower)
+        app_match = re.match(r'^(?:please\s+)?(?:open|launch|start|run)\s+(.+)$', q, re.I)
         if app_match:
             target = app_match.group(1).strip()
+            if os.path.exists(os.path.expanduser(target)):
+                reply = open_file_or_folder(target)
+                self._append_to_history(q, reply)
+                yield reply, True
+                return
             if not any(k in target for k in ["email", "emails", "mail", "inbox"]):
                 reply = open_application(target)
                 self._append_to_history(q, reply)
