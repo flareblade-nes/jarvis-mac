@@ -206,12 +206,6 @@ def open_settings(parent_root, on_save_callback=None):
                    selectcolor="#0B1118", activebackground="#101720", activeforeground="#72C8D2",
                    highlightthickness=0).pack(anchor="w", pady=(0, 6))
 
-    continuous_listening_var = tk.BooleanVar(value=bool(config.get("continuous_listening", True)))
-    tk.Checkbutton(content, text="Always listen while Jarvis is open (no wake word)", variable=continuous_listening_var,
-                   font=("Helvetica Neue", 10), fg="#E4EDF2", bg="#101720",
-                   selectcolor="#0B1118", activebackground="#101720", activeforeground="#72C8D2",
-                   highlightthickness=0).pack(anchor="w", pady=(0, 6))
-
     permission_defaults = {
         "microphone": True, "accessibility": True, "screen_recording": True,
         "camera": True, "files": True, "automation": True, "gmail": True,
@@ -256,6 +250,10 @@ def open_settings(parent_root, on_save_callback=None):
               font=("Helvetica Neue", 9, "bold"), bg="#1A2733", fg="#72C8D2",
               activebackground="#293A48", relief="flat", padx=10, pady=5,
               cursor="hand2").pack(side="left", padx=(8, 0))
+
+    tk.Label(content, text="Voice mode: verify your voice, then say Jarvis once per app session.",
+             font=("Helvetica Neue", 10), fg="#E4EDF2", bg="#101720",
+             wraplength=520, justify="left").pack(anchor="w", pady=(0, 6))
 
     intro_var = tk.BooleanVar(value=bool(config.get("enable_intro", True)))
     tk.Checkbutton(content, text="Play intro video on startup", variable=intro_var,
@@ -336,7 +334,7 @@ def open_settings(parent_root, on_save_callback=None):
             "chat_font_family": chat_font_var.get().strip() or "Georgia",
             "chat_font_size": max(10, min(20, chat_size_var.get())),
             "silent_mode": silent_mode_var.get(),
-            "continuous_listening": continuous_listening_var.get(),
+            "continuous_listening": False,
             "device_permissions": {key: variable.get() for key, variable in permission_vars.items()},
             "enable_intro": intro_var.get(),
             "enable_outro": outro_var.get(),
