@@ -54,13 +54,15 @@ def request_automation_permission() -> bool | None:
         return True
     try:
         # Opening the Automation pane alone does not ask macOS for permission.
-        subprocess.Popen(
+        result = subprocess.run(
             ["osascript", "-e", 'tell application "System Events" to get name'],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
         )
-        return True
-    except OSError:
+        return result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
         return False
 
 
