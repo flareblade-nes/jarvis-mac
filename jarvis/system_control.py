@@ -179,6 +179,37 @@ def _spotify_search(query: str) -> str:
     return f"Opened Spotify search for {query}. Choose a result to play it."
 
 
+def _spotify_action(action: str) -> str:
+    scripts = {
+        "play": ("play", "Started Spotify playback."),
+        "pause": ("pause", "Paused Spotify."),
+        "next": ("next track", "Skipped to the next Spotify track."),
+        "previous": ("previous track", "Returned to the previous Spotify track."),
+    }
+    command, success = scripts[action]
+    try:
+        result = subprocess.run(
+            ["osascript", "-e", f'tell application "Spotify" to {command}'],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"I couldn't control Spotify: {exc}"
+    if result.returncode == 0:
+        return success
+    error = result.stderr.strip()
+    if "not authorized" in error.casefold() or "not allowed" in error.casefold():
+        return "macOS blocked Spotify control. Allow Jarvis under System Settings > Privacy & Security > Automation, then enable Spotify."
+    return f"Spotify didn't complete that action: {error or 'unknown error'}"
+
+
+def _spotify_liked_songs() -> str:
+    if not _open_url("spotify:collection:tracks", app_name="Spotify"):
+        return "I couldn't open Liked Songs in Spotify."
+    time.sleep(1)
+    result = _spotify_action("play")
+    return "Opened Liked Songs and started Spotify playback." if result == "Started Spotify playback." else result
+
+
 def open_application(app_name):
     clean = app_name.strip().lower()
 
@@ -333,6 +364,33 @@ def handle_system_command(query):
             existed = _PENDING_UI_CLICK is not None
             _PENDING_UI_CLICK = None
         return "Cancelled the pending app action." if existed else "There is no pending app action."
+    match = re.fullmatch(
+        r"(?:please\s+)?(?:open|launch|start)\s+spotify\s+and\s+(play|pause|resume|skip|next(?:\s+track)?|previous(?:\s+track)?)\s*(?:music|songs|track)?",
+        q, re.I,
+    )
+    if match:
+        action = match.group(1).casefold()
+        return _spotify_action("play" if action in {"play", "resume"} else "pause" if action == "pause" else "previous" if action.startswith("previous") else "next")
+    if re.fullmatch(r"(?:play from my (?:existing )?playlist|play a playlist)", q, re.I):
+        return "Which Spotify playlist should I open?"
+    if re.fullmatch(r"liked songs|play (?:my )?liked songs|play from (?:my )?liked songs", q, re.I):
+        return _spotify_liked_songs()
+    playlist_match = re.fullmatch(r"play from (?:my )?(?:existing )?playlist\s+(.+)", q, re.I)
+    if playlist_match:
+        playlist_name = playlist_match.group(1).strip()
+        if playlist_name.casefold() == "liked songs":
+            return _spotify_liked_songs()
+        return _spotify_search("playlist:" + playlist_name)
+    if re.fullmatch(r"(?:since you have opened spotify,\s*)?(?:play|resume|start playing)(?:\s+(?:the\s+)?(?:music|songs|spotify|it))?(?:\s+(?:in|on)\s+(?:spotify|it))?", q, re.I):
+        return _spotify_action("play")
+    if re.fullmatch(r"(?:pause|stop)(?:\s+(?:the\s+)?(?:music|songs|spotify|it))?", q, re.I):
+        return _spotify_action("pause")
+    if re.fullmatch(r"(?:skip|next)(?:\s+(?:the\s+)?(?:track|song))?(?:\s+(?:in|on)\s+spotify)?", q, re.I):
+        return _spotify_action("next")
+    if re.fullmatch(r"(?:previous|back)(?:\s+(?:the\s+)?(?:track|song))?(?:\s+(?:in|on)\s+spotify)?", q, re.I):
+        return _spotify_action("previous")
+    if re.fullmatch(r"play\s+(?:it\s+)?(?:fast|faster)", q, re.I):
+        return "Spotify playback speed isn't available through Jarvis controls. If you mean faster music, tell me a genre or tempo."
     match = re.fullmatch(
         r"(?:please\s+)?(?:open|launch|start)\s+(.+?)\s+and\s+(?:search|google)\s+(?:for\s+)?(.+)",
         q, re.I,
