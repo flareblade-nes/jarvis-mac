@@ -334,12 +334,12 @@ def handle_system_command(query):
             _PENDING_UI_CLICK = None
         return "Cancelled the pending app action." if existed else "There is no pending app action."
     match = re.fullmatch(
-        r"(?:please\\s+)?(?:open|launch|start)\\s+(.+?)\\s+and\\s+(?:search|google)\\s+(?:for\\s+)?(.+)",
+        r"(?:please\s+)?(?:open|launch|start)\s+(.+?)\s+and\s+(?:search|google)\s+(?:for\s+)?(.+)",
         q, re.I,
     )
     if match:
-        app_name = match.group(1).strip().strip("\\\"'")
-        query = match.group(2).strip().strip("\\\"'")
+        app_name = match.group(1).strip().strip("\"'")
+        query = match.group(2).strip().strip("\"'")
         return _browser_search(query, app_name=app_name)
     match = re.fullmatch(r"(?:search|google) (?:the )?(?:web|internet|browser) for (.+)", q, re.I)
     if match:
