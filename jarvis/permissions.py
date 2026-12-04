@@ -180,7 +180,8 @@ def request_startup_permissions(parent, preferences):
         return
 
     if preferences.get("accessibility", True):
-        request_accessibility_permission()
+        if not request_accessibility_permission():
+            open_privacy_settings("accessibility")
     if preferences.get("automation", True):
         if not request_automation_permission():
             open_privacy_settings("automation")
