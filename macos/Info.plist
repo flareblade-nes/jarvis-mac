@@ -18,6 +18,10 @@
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>12.0</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Jarvis uses the camera when you ask it to take a picture.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Jarvis listens for your voice commands while the microphone setting is enabled.</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Jarvis uses Automation to control apps when you ask it to.</string>
 </dict>
