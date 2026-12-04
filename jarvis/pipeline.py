@@ -282,6 +282,7 @@ class VoicePipeline:
             logger.info("Audio input stream started")
         except Exception as e:
             self.audio_error = str(e)
+            self._running = False
             logger.error(f"Failed to start audio stream: {e}")
 
     def start_ambient(
