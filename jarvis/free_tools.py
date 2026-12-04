@@ -202,10 +202,51 @@ def _duration_seconds(number: str, unit: str) -> int:
     return max(1, min(30 * 24 * 3600, int(number) * multiplier))
 
 
+
+def _user_path(path_text: str) -> Path:
+    path = Path(os.path.expandvars(os.path.expanduser(path_text.strip().strip("\"'")))).resolve()
+    home = Path.home().resolve()
+    if path != home and home not in path.parents:
+        raise ValueError("For safety, file creation is limited to your home folder.")
+    return path
+
+
+def _create_user_file(path_text: str, content: str) -> str:
+    try:
+        path = _user_path(path_text)
+        if path.suffix.casefold() not in {".txt", ".md", ".py", ".csv", ".json"}:
+            return "For now, I can create text, Markdown, Python, CSV, and JSON files."
+        with path.open("x", encoding="utf-8") as output:
+            output.write(content)
+        return f"Created {path}. I did not overwrite any existing file."
+    except FileExistsError:
+        return "That file already exists. I left it unchanged. Choose a new name."
+    except (OSError, ValueError) as exc:
+        return f"I couldn't create that file: {exc}"
+
+
+def _create_user_folder(path_text: str) -> str:
+    try:
+        path = _user_path(path_text)
+        path.mkdir(parents=True, exist_ok=False)
+        return f"Created folder {path}."
+    except FileExistsError:
+        return "That folder or file already exists. I left it unchanged."
+    except (OSError, ValueError) as exc:
+        return f"I couldn't create that folder: {exc}"
+
+
 def handle_free_command(query: str) -> str | None:
     """Handle deterministic, no-subscription actions. Return None if unmatched."""
     q = query.strip()
     low = q.casefold()
+
+    folder = re.fullmatch(r"create folder (.+)", q, re.I | re.S)
+    if folder:
+        return _create_user_folder(folder.group(1))
+    new_file = re.fullmatch(r"create (?:file|document) (.+?) with content:\s*(.*)", q, re.I | re.S)
+    if new_file:
+        return _create_user_file(new_file.group(1), new_file.group(2))
 
     if re.search(r"\b(what time is it|what's the time|current time|tell me the time)\b", low):
         return dt.datetime.now().astimezone().strftime("It's %A, %B %-d, %Y at %-I:%M %p %Z.")
