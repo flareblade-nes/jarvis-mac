@@ -1,0 +1,103 @@
+"""macOS privacy permission requests and links to their settings pages."""
+
+import ctypes
+import platform
+import subprocess
+import tkinter as tk
+from tkinter import ttk
+
+from jarvis.system_control import request_accessibility_permission
+
+
+PRIVACY_PANELS = {
+    "accessibility": ("Accessibility", "Privacy_Accessibility"),
+    "automation": ("Automation", "Privacy_Automation"),
+    "screen_recording": ("Screen Recording", "Privacy_ScreenCapture"),
+    "microphone": ("Microphone", "Privacy_Microphone"),
+    "camera": ("Camera", "Privacy_Camera"),
+    "files": ("Full Disk Access", "Privacy_AllFiles"),
+}
+
+
+def open_privacy_settings(permission: str) -> bool:
+    if platform.system() != "Darwin" or permission not in PRIVACY_PANELS:
+        return False
+    _, pane = PRIVACY_PANELS[permission]
+    try:
+        subprocess.Popen([
+            "open",
+            f"x-apple.systempreferences:com.apple.preference.security?{pane}",
+        ])
+        return True
+    except OSError:
+        return False
+
+
+def request_screen_recording_permission() -> bool | None:
+    if platform.system() != "Darwin":
+        return True
+    try:
+        framework = ctypes.CDLL(
+            "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
+        )
+        request = framework.CGRequestScreenCaptureAccess
+        request.argtypes = []
+        request.restype = ctypes.c_bool
+        return bool(request())
+    except (AttributeError, OSError):
+        return None
+
+
+def show_startup_permission_guide(parent, preferences):
+    """Show manual grant steps for permissions macOS cannot prompt for directly."""
+    if platform.system() != "Darwin":
+        return
+    manual = [
+        key for key in ("automation", "camera", "files")
+        if preferences.get(key, True)
+    ]
+    if not manual:
+        return
+
+    window = tk.Toplevel(parent)
+    window.title("Jarvis permissions")
+    window.configure(bg="#101720")
+    window.resizable(False, False)
+    window.transient(parent)
+    window.grab_set()
+    content = tk.Frame(window, bg="#101720", padx=22, pady=18)
+    content.pack(fill="both", expand=True)
+    tk.Label(content, text="Device access", font=("Helvetica Neue", 15, "bold"),
+             fg="#E4EDF2", bg="#101720").pack(anchor="w")
+    tk.Label(content, text=(
+        "macOS asks you to enable some access in System Settings. "
+        "Choose a permission to review it; you can change these choices later in Jarvis Settings."
+    ), wraplength=430, justify="left", font=("Helvetica Neue", 10),
+        fg="#A8C9D8", bg="#101720").pack(anchor="w", pady=(7, 14))
+    for key in manual:
+        label = PRIVACY_PANELS[key][0]
+        tk.Button(content, text=f"Review {label}",
+                  command=lambda item=key: open_privacy_settings(item),
+                  font=("Helvetica Neue", 10), bg="#1B2835", fg="#72C8D2",
+                  activebackground="#293A48", relief="flat", padx=10, pady=6,
+                  cursor="hand2").pack(fill="x", pady=3)
+    ttk.Button(content, text="Continue", command=window.destroy).pack(anchor="e", pady=(15, 0))
+    window.update_idletasks()
+    x = parent.winfo_rootx() + max(0, (parent.winfo_width() - window.winfo_width()) // 2)
+    y = parent.winfo_rooty() + max(0, (parent.winfo_height() - window.winfo_height()) // 2)
+    window.geometry(f"+{x}+{y}")
+    window.wait_window()
+
+
+def request_startup_permissions(parent, preferences):
+    """Ask macOS for promptable access and show links for manual permissions."""
+    if platform.system() != "Darwin":
+        return
+
+    if preferences.get("accessibility", True):
+        request_accessibility_permission()
+    if preferences.get("screen_recording", True):
+        granted = request_screen_recording_permission()
+        if granted is False:
+            open_privacy_settings("screen_recording")
+    show_startup_permission_guide(parent, preferences)
