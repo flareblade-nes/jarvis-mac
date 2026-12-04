@@ -50,6 +50,32 @@ def request_screen_recording_permission() -> bool | None:
         return None
 
 
+def request_media_permission(media_type: str) -> bool | None:
+    """Request macOS microphone or camera access through AVFoundation."""
+    if platform.system() != "Darwin":
+        return True
+    try:
+        import AVFoundation
+
+        device = AVFoundation.AVCaptureDevice
+        status = device.authorizationStatusForMediaType_(media_type)
+        if status != 0:
+            return status == 3
+
+        result = []
+        finished = threading.Event()
+
+        def complete(granted):
+            result.append(bool(granted))
+            finished.set()
+
+        device.requestAccessForMediaType_completionHandler_(media_type, complete)
+        finished.wait()
+        return result[0] if result else False
+    except (ImportError, AttributeError, OSError):
+        return None
+
+
 def request_automation_permission() -> bool | None:
     """Ask macOS directly for Automation access to System Events."""
     if platform.system() != "Darwin":
@@ -112,7 +138,7 @@ def show_startup_permission_guide(parent, preferences):
     if platform.system() != "Darwin":
         return
     manual = [
-        key for key in ("automation", "camera", "files")
+        key for key in ("automation", "files")
         if preferences.get(key, True)
     ]
     if not manual:
@@ -162,4 +188,17 @@ def request_startup_permissions(parent, preferences):
         granted = request_screen_recording_permission()
         if granted is False:
             open_privacy_settings("screen_recording")
+    try:
+        import AVFoundation
+    except ImportError:
+        AVFoundation = None
+    if AVFoundation:
+        for key, media_type in (
+            ("microphone", AVFoundation.AVMediaTypeAudio),
+            ("camera", AVFoundation.AVMediaTypeVideo),
+        ):
+            if preferences.get(key, True):
+                granted = request_media_permission(media_type)
+                if granted is False:
+                    open_privacy_settings(key)
     show_startup_permission_guide(parent, preferences)
