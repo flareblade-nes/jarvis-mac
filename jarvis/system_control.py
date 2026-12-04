@@ -3,6 +3,7 @@ import subprocess
 import os
 import re
 import time
+import threading
 import urllib.parse
 
 
@@ -142,6 +143,8 @@ WEB_FALLBACKS = {
     "discord": "https://discord.com/app",
     "whatsapp": "https://web.whatsapp.com/",
 }
+_PENDING_UI_CLICK = None
+_PENDING_UI_CLICK_LOCK = threading.Lock()
 
 
 def _open_url(url: str, app_name: str = "") -> bool:
@@ -240,9 +243,14 @@ end run'''
     return f"I couldn't type into the app. {detail}"
 
 
-def _click_button(button_name, app_name=""):
+def _click_button(button_name, app_name="", confirmed=False):
+    global _PENDING_UI_CLICK
     if re.search(r"\b(send|delete|remove|purchase|buy|pay|transfer|submit|post|publish|confirm)\b", button_name, re.I):
-        return f"I won't click the {button_name} button through a generic app-control command. That action needs a specific confirmation step."
+        if not confirmed:
+            with _PENDING_UI_CLICK_LOCK:
+                _PENDING_UI_CLICK = (button_name, app_name)
+            target = f" in {app_name}" if app_name else " in the active app"
+            return f"Ready to click {button_name}{target}. Review the screen, then say ‘confirm click’ or ‘cancel app action’."
     script = '''on run argv
 set appName to item 1 of argv
 set targetName to item 2 of argv
@@ -300,9 +308,22 @@ end run'''.replace("MODIFIER_CLAUSE", modifier_clause)
 
 def handle_system_command(query):
     """Run an explicit, limited macOS app-control command; otherwise return None."""
+    global _PENDING_UI_CLICK
     if platform.system() != "Darwin":
         return None
     q = query.strip()
+    if re.fullmatch(r"confirm click", q, re.I):
+        with _PENDING_UI_CLICK_LOCK:
+            pending = _PENDING_UI_CLICK
+            _PENDING_UI_CLICK = None
+        if not pending:
+            return "There isn't a pending app action to confirm."
+        return _click_button(pending[0], pending[1], confirmed=True)
+    if re.fullmatch(r"cancel app action", q, re.I):
+        with _PENDING_UI_CLICK_LOCK:
+            existed = _PENDING_UI_CLICK is not None
+            _PENDING_UI_CLICK = None
+        return "Cancelled the pending app action." if existed else "There is no pending app action."
     match = re.fullmatch(r"(?:search|google) (?:the )?(?:web|internet|browser) for (.+)", q, re.I)
     if match:
         return _browser_search(match.group(1).strip())
