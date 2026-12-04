@@ -426,7 +426,7 @@ User asks: {action} this file."""
 
         # 1. Native Priority: App Launching
         app_match = re.match(r'^(?:please\s+)?(?:open|launch|start|run)\s+(.+)$', q, re.I)
-        if app_match and not re.search(r"\band\s+(?:search|google|play|pause|skip|next|previous)\b", app_match.group(1), re.I):
+        if app_match and not re.search(r"\band\s+(?:search|google|play|pause|skip|next|previous|type|write|click|press)\b", app_match.group(1), re.I):
             target = app_match.group(1).strip()
             if os.path.exists(os.path.expanduser(target)):
                 reply = open_file_or_folder(target)
@@ -595,7 +595,7 @@ User asks: {action} this file."""
 
         # App launching (non-streaming)
         app_match = re.match(r'^(?:please\s+)?(?:open|launch|start|run)\s+(.+)$', q, re.I)
-        if app_match and not re.search(r"\band\s+(?:search|google|play|pause|skip|next|previous)\b", app_match.group(1), re.I):
+        if app_match and not re.search(r"\band\s+(?:search|google|play|pause|skip|next|previous|type|write|click|press)\b", app_match.group(1), re.I):
             target = app_match.group(1).strip()
             if os.path.exists(os.path.expanduser(target)):
                 reply = open_file_or_folder(target)
