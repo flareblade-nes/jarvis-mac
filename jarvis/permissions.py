@@ -3,6 +3,8 @@
 import ctypes
 import platform
 import subprocess
+import threading
+import time
 import tkinter as tk
 from tkinter import ttk
 
@@ -49,22 +51,61 @@ def request_screen_recording_permission() -> bool | None:
 
 
 def request_automation_permission() -> bool | None:
-    """Trigger macOS's Automation prompt for System Events, used for app control."""
+    """Ask macOS directly for Automation access to System Events."""
     if platform.system() != "Darwin":
         return True
     try:
-        # Opening the Automation pane alone does not ask macOS for permission.
-        result = subprocess.run(
-            ["osascript", "-e", 'tell application "System Events" to get name'],
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
-        )
-        return result.returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+        subprocess.run(["open", "-a", "System Events"], check=False, timeout=10)
+        time.sleep(0.5)
 
+        class AEDesc(ctypes.Structure):
+            _fields_ = [("descriptor_type", ctypes.c_uint32), ("data_handle", ctypes.c_void_p)]
+
+        core_services = ctypes.CDLL(
+            "/System/Library/Frameworks/CoreServices.framework/CoreServices"
+        )
+        create_desc = core_services.AECreateDesc
+        create_desc.argtypes = [
+            ctypes.c_uint32, ctypes.c_void_p, ctypes.c_long, ctypes.POINTER(AEDesc)
+        ]
+        create_desc.restype = ctypes.c_int32
+        dispose_desc = core_services.AEDisposeDesc
+        dispose_desc.argtypes = [ctypes.POINTER(AEDesc)]
+        determine = core_services.AEDeterminePermissionToAutomateTarget
+        determine.argtypes = [
+            ctypes.POINTER(AEDesc), ctypes.c_uint32, ctypes.c_uint32, ctypes.c_ubyte
+        ]
+        determine.restype = ctypes.c_int32
+
+        target = AEDesc()
+        bundle_id = ctypes.create_string_buffer(b"com.apple.systemevents")
+        status = create_desc(
+            int.from_bytes(b"bund", "big"), ctypes.cast(bundle_id, ctypes.c_void_p),
+            len(bundle_id.value), ctypes.byref(target),
+        )
+        if status != 0:
+            return False
+
+        result = {}
+        finished = threading.Event()
+
+        def ask_for_access():
+            try:
+                result["status"] = determine(
+                    ctypes.byref(target), int.from_bytes(b"core", "big"),
+                    int.from_bytes(b"getd", "big"), 1,
+                )
+            except (AttributeError, OSError):
+                result["status"] = -1
+            finally:
+                finished.set()
+
+        threading.Thread(target=ask_for_access, daemon=True).start()
+        finished.wait()
+        dispose_desc(ctypes.byref(target))
+        return result.get("status") == 0
+    except (AttributeError, OSError, subprocess.SubprocessError):
+        return False
 
 def show_startup_permission_guide(parent, preferences):
     """Show manual grant steps for permissions macOS cannot prompt for directly."""
