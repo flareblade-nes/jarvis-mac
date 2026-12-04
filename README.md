@@ -19,7 +19,7 @@ Local commands such as calculations, notes, clipboard reads, and timers are hand
 
 ### Device access and app commands
 
-At startup Jarvis requests promptable macOS access and shows links for permissions that must be enabled manually. Choose which access Jarvis should request or guide you through in Settings. macOS still controls whether access is granted; Full Disk Access and some privacy settings must be enabled by you. Example commands include `search browser for ...`, `prompt ChatGPT with "..."` (the prompt is entered for you to review and submit), `play ... on Spotify` (opens Spotify search), `create file ~/Desktop/hello.py with content: print('hello')`, and `create folder ~/Desktop/Project`. Opening Photo Booth and preparing a QuickTime recording may require you to complete a step in that app.
+At startup Jarvis requests promptable macOS access and shows links for permissions that must be enabled manually. Choose which access Jarvis should request or guide you through in Settings. macOS still controls whether access is granted; Full Disk Access and some privacy settings must be enabled by you. Example commands include `search browser for ...`, `prompt ChatGPT with "..."` (the prompt is entered for you to review and submit), `play ... on Spotify` (opens Spotify search), `create file ~/Desktop/hello.py with content: print('hello')`, and `create folder ~/Desktop/Project`. Opening Photo Booth and preparing a QuickTime recording may require you to complete a step in that app. For app buttons such as Send and Delete, Jarvis shows a review prompt; say `confirm click` to continue.
 
 ### Run language models without a paid API
 
