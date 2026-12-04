@@ -15,6 +15,7 @@ from typing import Optional, Generator, Callable, Any
 from collections import deque
 
 logger = logging.getLogger(__name__)
+AMBIENT_SILENCE_SECONDS = 1.0
 
 @dataclass
 class LatencyReport:
@@ -357,7 +358,6 @@ class VoicePipeline:
         recording = False
         speech_active = False
         last_speech_at = 0.0
-        capture_started_at = 0.0
         first_command_deadline = 0.0
         recent_chunks = deque(maxlen=12)
         def verify_and_transcribe(audio):
@@ -493,7 +493,7 @@ class VoicePipeline:
                             candidate_last_speech = now
                         elif candidate_audio:
                             candidate_audio.append(chunk.copy())
-                            if now - candidate_last_speech >= 0.35 and candidate_future is None:
+                            if now - candidate_last_speech >= AMBIENT_SILENCE_SECONDS and candidate_future is None:
                                 candidate_future_audio = np.concatenate(candidate_audio)
                                 candidate_future = self._ambient_stt_executor.submit(
                                     self._stt.transcribe, candidate_future_audio
@@ -517,7 +517,6 @@ class VoicePipeline:
                             capture = list(recent_chunks)
                             recording = bool(capture)
                             last_speech_at = now
-                            capture_started_at = now
                             speech_active = recording
                             speech_vad.reset_states()
                             detector.reset()
@@ -547,7 +546,7 @@ class VoicePipeline:
                         detector.reset()
                         if self._ambient_voice_setup_callback:
                             self._ambient_voice_setup_callback("ready")
-                    if recording and ((now - last_speech_at >= 0.32) or now - capture_started_at >= 12):
+                    if recording and now - last_speech_at >= AMBIENT_SILENCE_SECONDS:
                         audio = np.concatenate(capture) if capture else np.empty(0, dtype=np.int16)
                         recording = False
                         capture = []
