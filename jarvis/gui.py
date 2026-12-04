@@ -112,7 +112,10 @@ class JarvisHUD(tk.Frame):
             tts_backend="say",
             use_vad=False,
         )
-        self.voice_pipeline.start()
+        device_permissions = self.config_data.get("device_permissions", {})
+        microphone_enabled = device_permissions.get("microphone", True)
+        if microphone_enabled:
+            self.voice_pipeline.start()
 
         self._animation_started_at = time.monotonic()
         self.avatar_img_tk = None
@@ -121,16 +124,12 @@ class JarvisHUD(tk.Frame):
 
         self._build_ui()
         self._bind_events()
-        try:
-            self.voice_pipeline.start_ambient(
-                on_transcript=self._on_ambient_transcript,
-                on_wake=self._on_ambient_wake,
-                on_speech_activity=self._on_ambient_speech_activity,
-                on_ready=self._on_ambient_ready,
-                continuous=self.config_data.get("continuous_listening", True),
-            )
-        except Exception:
-            logger.exception("Could not enable ambient voice")
+        if microphone_enabled:
+            self._start_ambient_voice()
+        else:
+            self._update_status("MICROPHONE OFF · ENABLE IN SETTINGS", "#FFB140", "#FFB140")
+        if device_permissions.get("gmail", True):
+            self.root.after_idle(self._connect_gmail)
         self.root.after_idle(lambda: self.root.attributes("-fullscreen", True))
         self._animate_reactor()
 
@@ -694,6 +693,21 @@ class JarvisHUD(tk.Frame):
                 )
         self.root.after(0, update_ready)
 
+    def _start_ambient_voice(self):
+        if not self.voice_pipeline._running:
+            self._update_status("MICROPHONE ACCESS NEEDED", "#FFB140", "#FFB140")
+            return
+        try:
+            self.voice_pipeline.start_ambient(
+                on_transcript=self._on_ambient_transcript,
+                on_wake=self._on_ambient_wake,
+                on_speech_activity=self._on_ambient_speech_activity,
+                on_ready=self._on_ambient_ready,
+                continuous=self.config_data.get("continuous_listening", True),
+            )
+        except Exception:
+            logger.exception("Could not enable ambient voice")
+
     def _on_ambient_speech_activity(self, active):
         def update_activity():
             if self.is_shutting_down:
@@ -1149,7 +1163,7 @@ class JarvisHUD(tk.Frame):
         if error:
             self.btn_gmail_connect.configure(text="Connect Gmail" if "not connected" in error.casefold() else "Reconnect")
             self.lbl_notifications_count.configure(text="Not connected" if "not connected" in error.casefold() else "Unavailable")
-            message = "Click Connect Gmail to authorize read-only access." if "not connected" in error.casefold() else error
+            message = "Click Connect Gmail to authorize mail access." if "not connected" in error.casefold() else error
             if not reset and self.email_notifications_count:
                 message = "Couldn't load more emails. Try again."
             tk.Label(self.notifications_list, text=message, justify="left", wraplength=300,
@@ -1839,17 +1853,24 @@ class JarvisHUD(tk.Frame):
     def _on_settings_saved(self, new_config):
         old_accent = str(self.config_data.get("hud_accent_color", "#5CE1E6")).casefold()
         old_continuous = bool(self.config_data.get("continuous_listening", True))
+        old_microphone = self.config_data.get("device_permissions", {}).get("microphone", True)
+        old_gmail = self.config_data.get("device_permissions", {}).get("gmail", True)
         self.config_data = new_config
         new_continuous = bool(new_config.get("continuous_listening", True))
-        if old_continuous != new_continuous and hasattr(self, "voice_pipeline"):
+        new_microphone = new_config.get("device_permissions", {}).get("microphone", True)
+        new_gmail = new_config.get("device_permissions", {}).get("gmail", True)
+        if hasattr(self, "voice_pipeline") and (old_continuous != new_continuous or old_microphone != new_microphone):
             self.voice_pipeline.stop_ambient()
-            self.voice_pipeline.start_ambient(
-                on_transcript=self._on_ambient_transcript,
-                on_wake=self._on_ambient_wake,
-                on_speech_activity=self._on_ambient_speech_activity,
-                on_ready=self._on_ambient_ready,
-                continuous=new_continuous,
-            )
+            if old_microphone and not new_microphone:
+                self.voice_pipeline.stop()
+            elif not old_microphone and new_microphone:
+                self.voice_pipeline.start()
+            if new_microphone:
+                self._start_ambient_voice()
+            else:
+                self._update_status("MICROPHONE OFF · ENABLE IN SETTINGS", "#FFB140", "#FFB140")
+        if new_gmail and not old_gmail:
+            self._connect_gmail()
         active_thread = next((item for item in self.chat_threads if item["id"] == self.active_chat_id), None)
         if active_thread:
             active_thread["persona"] = new_config.get("assistant_persona", "mcu")
@@ -2124,16 +2145,8 @@ class JarvisHUD(tk.Frame):
 
 def main():
     root = tk.Tk()
-    from jarvis.system_control import open_accessibility_settings, request_accessibility_permission
-    permission = request_accessibility_permission()
-    if permission is None and platform.system() == "Darwin":
-        from tkinter import messagebox
-        if messagebox.askyesno(
-            "Accessibility access",
-            "Jarvis needs Accessibility access to control apps. Open Privacy & Security settings?",
-            parent=root,
-        ):
-            open_accessibility_settings()
+    from jarvis.permissions import request_startup_permissions
+    request_startup_permissions(root, load_config().get("device_permissions", {}))
     app = JarvisHUD(master=root)
     root.mainloop()
 
