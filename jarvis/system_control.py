@@ -165,9 +165,11 @@ def _open_url(url: str, app_name: str = "") -> bool:
         return False
 
 
-def _browser_search(query: str) -> str:
+def _browser_search(query: str, app_name: str = "") -> str:
     url = "https://www.google.com/search?" + urllib.parse.urlencode({"q": query})
-    return "I couldn't open a browser search." if not _open_url(url) else f"Searching the web for {query}."
+    if not _open_url(url, app_name=app_name):
+        return f"I couldn't open a search in {app_name}." if app_name else "I couldn't open a browser search."
+    return f"Searching for {query} in {app_name}." if app_name else f"Searching the web for {query}."
 
 
 def _spotify_search(query: str) -> str:
@@ -331,6 +333,14 @@ def handle_system_command(query):
             existed = _PENDING_UI_CLICK is not None
             _PENDING_UI_CLICK = None
         return "Cancelled the pending app action." if existed else "There is no pending app action."
+    match = re.fullmatch(
+        r"(?:please\\s+)?(?:open|launch|start)\\s+(.+?)\\s+and\\s+(?:search|google)\\s+(?:for\\s+)?(.+)",
+        q, re.I,
+    )
+    if match:
+        app_name = match.group(1).strip().strip("\\\"'")
+        query = match.group(2).strip().strip("\\\"'")
+        return _browser_search(query, app_name=app_name)
     match = re.fullmatch(r"(?:search|google) (?:the )?(?:web|internet|browser) for (.+)", q, re.I)
     if match:
         return _browser_search(match.group(1).strip())
