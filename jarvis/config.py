@@ -30,6 +30,15 @@ DEFAULT_CONFIG = {
     "reasoning_effort": "medium",
     "silent_mode": False,
     "continuous_listening": True,
+    "device_permissions": {
+        "microphone": True,
+        "accessibility": True,
+        "screen_recording": True,
+        "camera": True,
+        "files": True,
+        "automation": True,
+        "gmail": True,
+    },
     "enable_intro": True,
     "enable_outro": True
 }
@@ -45,7 +54,12 @@ def load_config():
                 # Ensure all default keys exist
                 for k, v in DEFAULT_CONFIG.items():
                     if k not in data:
-                        data[k] = v
+                        data[k] = dict(v) if isinstance(v, dict) else v
+                stored_permissions = data.get("device_permissions", {})
+                data["device_permissions"] = {
+                    **DEFAULT_CONFIG["device_permissions"],
+                    **(stored_permissions if isinstance(stored_permissions, dict) else {}),
+                }
                 return data
         except Exception:
             pass
