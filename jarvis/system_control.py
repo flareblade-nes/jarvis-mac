@@ -2,6 +2,8 @@ import platform
 import subprocess
 import os
 import re
+import time
+import urllib.parse
 
 
 def request_accessibility_permission():
@@ -69,6 +71,7 @@ APP_MAP = {
     "copyclip": "CopyClip",
     "dictionary": "Dictionary",
     "facetime": "FaceTime",
+    "discord": "Discord",
     "find my": "Find My",
     "font book": "Font Book",
     
@@ -108,6 +111,7 @@ APP_MAP = {
     "shortcuts": "Shortcuts",
     "siri": "Siri",
     "spotify": "Spotify",
+    "whatsapp": "WhatsApp",
     "stickies": "Stickies",
     "stocks": "Stocks",
     "textedit": "TextEdit",
@@ -122,8 +126,53 @@ APP_MAP = {
     "minecraft": "Minecraft"
 }
 
+WEB_APPS = {
+    "chatgpt": "https://chatgpt.com/",
+    "chat gpt": "https://chatgpt.com/",
+    "claude": "https://claude.ai/new",
+    "anthropic claude": "https://claude.ai/new",
+    "gemini": "https://gemini.google.com/app",
+    "google gemini": "https://gemini.google.com/app",
+    "copilot": "https://copilot.microsoft.com/",
+    "microsoft copilot": "https://copilot.microsoft.com/",
+    "discord web": "https://discord.com/app",
+    "whatsapp web": "https://web.whatsapp.com/",
+}
+WEB_FALLBACKS = {
+    "discord": "https://discord.com/app",
+    "whatsapp": "https://web.whatsapp.com/",
+}
+
+
+def _open_url(url: str, app_name: str = "") -> bool:
+    command = ["open"]
+    if app_name:
+        command.extend(["-a", app_name])
+    command.append(url)
+    try:
+        return subprocess.run(command, capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _browser_search(query: str) -> str:
+    url = "https://www.google.com/search?" + urllib.parse.urlencode({"q": query})
+    return "I couldn't open a browser search." if not _open_url(url) else f"Searching the web for {query}."
+
+
+def _spotify_search(query: str) -> str:
+    url = "spotify:search:" + urllib.parse.quote(query, safe="")
+    if not _open_url(url):
+        return "I couldn't open Spotify search. Check that Spotify is installed and signed in."
+    return f"Opened Spotify search for {query}. Choose a result to play it."
+
+
 def open_application(app_name):
     clean = app_name.strip().lower()
+
+    web_app = WEB_APPS.get(clean)
+    if web_app:
+        return f"Opening {clean.title()} in your browser." if _open_url(web_app) else f"I couldn't open {clean.title()}."
     
     # Direct match or partial alias match
     target_app = APP_MAP.get(clean)
@@ -148,6 +197,9 @@ def open_application(app_name):
                 subprocess.run(["open", full_path])
                 return f"Opening {target_app} now, sir."
         
+        fallback_url = WEB_FALLBACKS.get(clean)
+        if fallback_url and _open_url(fallback_url):
+            return f"Opening {clean.title()} in your browser."
         return f"Unable to locate {target_app} on your system, sir."
 
     elif platform.system() == "Windows":
@@ -213,7 +265,7 @@ def _press_key(key_spec, app_name=""):
     modifiers = {"cmd": "command down", "command": "command down", "shift": "shift down",
                  "option": "option down", "alt": "option down", "control": "control down", "ctrl": "control down"}
     key_codes = {"return": 36, "enter": 36, "tab": 48, "escape": 53, "esc": 53,
-                 "backspace": 51, "delete": 51, "forward delete": 117, "up": 126,
+                 "backspace": 51, "delete": 51, "space": 49, "forward delete": 117, "up": 126,
                  "down": 125, "left": 123, "right": 124, "home": 115, "end": 119,
                  "page up": 116, "page down": 121}
     key = parts[-1] if parts else ""
@@ -251,6 +303,40 @@ def handle_system_command(query):
     if platform.system() != "Darwin":
         return None
     q = query.strip()
+    match = re.fullmatch(r"(?:search|google) (?:the )?(?:web|internet|browser) for (.+)", q, re.I)
+    if match:
+        return _browser_search(match.group(1).strip())
+    match = re.fullmatch(r"(?:search|find) (.+?) on spotify", q, re.I)
+    if match:
+        return _spotify_search(match.group(1).strip())
+    match = re.fullmatch(r"play (.+?) on spotify", q, re.I)
+    if match:
+        return _spotify_search(match.group(1).strip())
+    match = re.fullmatch(r"prompt (chatgpt|chat gpt|claude|anthropic claude|gemini|google gemini|copilot|microsoft copilot) with (.+)", q, re.I | re.S)
+    if match:
+        service, prompt = match.group(1).casefold(), match.group(2).strip().strip("\"'")
+        if not _open_url(WEB_APPS[service]):
+            return f"I couldn't open {service.title()}."
+        time.sleep(2.5)
+        typed = _type_into_app(prompt)
+        if typed.startswith("I couldn't"):
+            return typed
+        return f"I entered the prompt in {service.title()}. Review it in the browser and submit it when ready."
+    if re.fullmatch(r"(?:open|start) (?:the )?camera", q, re.I):
+        return open_application("Photo Booth")
+    if re.fullmatch(r"take (?:a )?(?:photo|picture)", q, re.I):
+        opened = open_application("Photo Booth")
+        if opened.startswith("Unable to"):
+            return opened
+        time.sleep(1.5)
+        return _press_key("space", "Photo Booth")
+    if re.fullmatch(r"(?:start )?screen recording", q, re.I):
+        opened = open_application("QuickTime Player")
+        if opened.startswith("Unable to"):
+            return opened
+        time.sleep(0.7)
+        result = _press_key("ctrl+cmd+n", "QuickTime Player")
+        return f"{result} Review the QuickTime recording window and start the capture there."
     match = re.fullmatch(r"(?:switch to|activate) (?:the )?(.+)", q, re.I)
     if match:
         return open_application(match.group(1).strip())
