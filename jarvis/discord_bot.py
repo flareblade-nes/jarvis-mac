@@ -5,6 +5,7 @@ import importlib.util
 import logging
 import os
 import threading
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +68,15 @@ class DiscordBotService:
                     super().__init__(command_prefix=commands.when_mentioned, intents=intents)
                     self.brains = {}
                     self.brain_locks = {}
+                    self.dm_channel_id = None
+                    self.dm_last_activity = 0.0
+                    try:
+                        self.dm_interval = max(15, int(os.getenv("DISCORD_PROACTIVE_INTERVAL_MINUTES", "30"))) * 60
+                    except ValueError:
+                        self.dm_interval = 30 * 60
+                    self.proactive_enabled = os.getenv("DISCORD_PROACTIVE_MESSAGES", "true").casefold() not in {
+                        "0", "false", "no", "off"
+                    }
                     self.tree.allowed_installs = app_commands.AppInstallationType(guild=True, user=True)
                     self.tree.allowed_contexts = app_commands.AppCommandContext(
                         guild=True, dm_channel=True, private_channel=True
@@ -77,6 +87,30 @@ class DiscordBotService:
 
                 async def on_ready(self):
                     service._status("Discord bot connected.")
+                    if not hasattr(self, "proactive_task") or self.proactive_task.done():
+                        self.proactive_task = asyncio.create_task(self.proactive_dm_loop())
+
+                async def proactive_dm_loop(self):
+                    while not self.is_closed():
+                        await asyncio.sleep(30)
+                        if not self.proactive_enabled or not self.dm_channel_id or time.monotonic() - self.dm_last_activity < self.dm_interval:
+                            continue
+                        brain, lock = get_brain(self.dm_channel_id, None)
+                        try:
+                            message = await asyncio.to_thread(
+                                lambda: _ask_locked(
+                                    brain,
+                                    lock,
+                                    "Send me one short, warm message as a friend-cum-assistant: choose a light funny observation, a surprising useful fact, or a friendly check-in. Keep it to at most two sentences, avoid repeating the recent conversation, and don't pretend you observed anything about me.",
+                                )
+                            )
+                            channel = self.get_channel(self.dm_channel_id) or await self.fetch_channel(self.dm_channel_id)
+                            for chunk in _message_chunks(message):
+                                await channel.send(chunk)
+                            self.dm_last_activity = time.monotonic()
+                        except Exception:
+                            logger.exception("Proactive Discord DM failed")
+                            self.dm_last_activity = time.monotonic()
 
             bot = JarvisDiscordBot()
             self.bot = bot
@@ -115,6 +149,8 @@ class DiscordBotService:
                     return
                 if not message.content.strip():
                     return
+                bot.dm_channel_id = message.channel.id
+                bot.dm_last_activity = time.monotonic()
                 try:
                     brain, lock = get_brain(message.channel.id, None)
                     answer = await asyncio.to_thread(
