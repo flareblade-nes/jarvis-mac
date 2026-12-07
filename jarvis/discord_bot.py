@@ -76,7 +76,12 @@ class DiscordBotService:
 
             bot = JarvisDiscordBot()
             self.bot = bot
-            group = app_commands.Group(name="jarvis", description="Ask Jarvis in this server")
+            group = app_commands.Group(
+                name="jarvis",
+                description="Ask Jarvis privately or in a server",
+                allowed_installs=app_commands.AppInstallationType(guild=True, user=True),
+                allowed_contexts=app_commands.AppCommandContext(guild=True, dm_channel=True, private_channel=True),
+            )
 
             async def check_owner(interaction: discord.Interaction) -> bool:
                 if interaction.user.id != service.owner_id:
@@ -84,15 +89,10 @@ class DiscordBotService:
                         "This Jarvis bot is restricted to its configured owner.", ephemeral=True
                     )
                     return False
-                if interaction.guild is None:
-                    await interaction.response.send_message(
-                        "Use Jarvis in a server channel where the bot is installed.", ephemeral=True
-                    )
-                    return False
                 return True
 
-            def get_brain(channel_id: int, guild_id: int):
-                key = f"discord_{guild_id}_{channel_id}"
+            def get_brain(channel_id: int, guild_id: int | None):
+                key = f"discord_{guild_id or 'user'}_{channel_id}"
                 if key not in bot.brains:
                     from jarvis.brain import JarvisBrain
 
@@ -181,7 +181,10 @@ class DiscordBotService:
                         if button_interaction.user.id != service.owner_id:
                             await button_interaction.response.send_message("Only the configured owner can confirm.", ephemeral=True)
                             return
-                        await interaction.channel.send(message)
+                        if interaction.guild is None:
+                            await interaction.followup.send(message)
+                        else:
+                            await interaction.channel.send(message)
                         await button_interaction.response.edit_message(content="Message posted.", view=None)
 
                     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
