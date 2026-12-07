@@ -81,3 +81,16 @@ The speaker looks for local ONNX voice files under `~/.jarvis/models/`. Large vo
 ## Dependencies
 
 `pyproject.toml` is the source of truth for Python dependencies. `requirements.txt` delegates to the project metadata so the two installation paths stay aligned. Some integrations are optional at runtime but are installed with the base project for a complete setup.
+
+### Connect a Discord server
+
+Jarvis can run as a bot in a server you choose. It responds only to the Discord account whose numeric user ID is in `DISCORD_OWNER_ID`. It does not sign in as your personal Discord account or read private DMs. `/jarvis ask` replies privately to you, `/jarvis summarize` summarizes recent readable messages in the current channel, and `/jarvis send` posts only after you confirm the preview.
+
+1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications), open its **Bot** page, and create a bot user.
+2. Copy the bot token into your local project `.env` as `DISCORD_BOT_TOKEN=...`. Keep the token private and never commit it.
+3. Enable **Message Content Intent** on the Bot page if you want `/jarvis summarize` to read ordinary channel text. Slash commands do not need this intent. The bot also needs **View Channels** and **Read Message History** in channels it summarizes.
+4. Find your numeric Discord user ID by enabling Developer Mode in Discord, then use **Copy User ID** on your profile. Add `DISCORD_OWNER_ID=your_numeric_id` to `.env`.
+5. In **OAuth2 → URL Generator**, select the `bot` and `applications.commands` scopes. Grant only **View Channels**, **Send Messages**, and **Read Message History**, then use the generated URL to add the bot to your server.
+6. Restart Jarvis. In a server channel where the bot can speak, use `/jarvis ask`, `/jarvis summarize`, or `/jarvis send`.
+
+Discord's [privileged-intent guidance](https://support-dev.discord.com/hc/en-us/articles/6207308062871-What-are-Privileged-Intents) explains when message content is available.
