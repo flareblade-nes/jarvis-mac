@@ -4,6 +4,7 @@ import json
 import uuid
 import time
 import math
+import random
 import logging
 import platform
 import shutil
@@ -647,7 +648,26 @@ class JarvisHUD(tk.Frame):
 
         self._refresh_system_status()
         self._update_clock()
-        startup_msg = f"At your service, {user_name}. All systems are operating at optimal capacity."
+        hour = time.localtime().tm_hour
+        time_greeting = "Good morning" if hour < 12 else "Good afternoon" if hour < 18 else "Good evening"
+        greetings = [
+            f"{time_greeting}, {user_name}. Ready when you are.",
+            f"Online and standing by, {user_name}. What shall we tackle?",
+            f"Systems are up, {user_name}. What's first?",
+            f"At your service, {user_name}. Let's make today interesting.",
+            f"Welcome back, {user_name}. I'm here whenever you need me.",
+        ]
+        greeting_path = Path.home() / ".jarvis" / "last_startup_greeting.txt"
+        try:
+            last_greeting = greeting_path.read_text(encoding="utf-8")
+        except OSError:
+            last_greeting = ""
+        startup_msg = random.choice([greeting for greeting in greetings if greeting != last_greeting])
+        try:
+            greeting_path.parent.mkdir(parents=True, exist_ok=True)
+            greeting_path.write_text(startup_msg, encoding="utf-8")
+        except OSError:
+            logger.debug("Could not save the last startup greeting", exc_info=True)
         self._log_entry("J.A.R.V.I.S.", startup_msg)
         if self.voice_pipeline.audio_error:
             self._log_entry("System", f"Microphone unavailable: {self.voice_pipeline.audio_error}")
