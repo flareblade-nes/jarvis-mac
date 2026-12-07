@@ -88,7 +88,7 @@ Jarvis can run as a bot in a server you choose. It responds only to the Discord 
 
 1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications), open its **Bot** page, and create a bot user.
 2. Copy the bot token into your local project `.env` as `DISCORD_BOT_TOKEN=...`. Keep the token private and never commit it.
-3. Enable **Message Content Intent** on the Bot page if you want `/jarvis summarize` to read ordinary channel text. Slash commands do not need this intent. The bot also needs **View Channels** and **Read Message History** in channels it summarizes.
+3. The bot works without privileged intents for asking and sending. To enable `/jarvis summarize`, turn on **Message Content Intent** on the Bot page and set `DISCORD_MESSAGE_CONTENT=true` in `.env`. The bot also needs **View Channels** and **Read Message History** in channels it summarizes.
 4. Find your numeric Discord user ID by enabling Developer Mode in Discord, then use **Copy User ID** on your profile. Add `DISCORD_OWNER_ID=your_numeric_id` to `.env`.
 5. In **OAuth2 → URL Generator**, select the `bot` and `applications.commands` scopes. Grant only **View Channels**, **Send Messages**, and **Read Message History**, then use the generated URL to add the bot to your server.
 6. Restart Jarvis. In a server channel where the bot can speak, use `/jarvis ask`, `/jarvis summarize`, or `/jarvis send`.
