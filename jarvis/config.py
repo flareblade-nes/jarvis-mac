@@ -29,6 +29,7 @@ DEFAULT_CONFIG = {
     "model": "openai/gpt-oss-120b",
     "reasoning_effort": "medium",
     "silent_mode": False,
+    "idle_checkins_enabled": True,
     "continuous_listening": False,
     "device_permissions": {
         "microphone": True,
