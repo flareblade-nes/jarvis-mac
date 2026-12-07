@@ -67,6 +67,10 @@ class DiscordBotService:
                     super().__init__(command_prefix=commands.when_mentioned, intents=intents)
                     self.brains = {}
                     self.brain_locks = {}
+                    self.tree.allowed_installs = app_commands.AppInstallationType(guild=True, user=True)
+                    self.tree.allowed_contexts = app_commands.AppCommandContext(
+                        guild=True, dm_channel=True, private_channel=True
+                    )
 
                 async def setup_hook(self):
                     await self.tree.sync()
