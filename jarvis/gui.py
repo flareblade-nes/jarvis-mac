@@ -99,6 +99,8 @@ class JarvisHUD(tk.Frame):
         self._status_text = ""
         self.voice_session_active = False
         self.discord_bot = None
+        self.floating_jarvis_icon = None
+        self.floating_icon_hotkey = None
         self._status_fg = "#5CE1E6"
         self._status_border = "#344654"
         
@@ -126,6 +128,7 @@ class JarvisHUD(tk.Frame):
 
         self._build_ui()
         self._bind_events()
+        self.root.after_idle(self._start_floating_jarvis_icon)
         self.root.after(1200, self._start_discord_bot)
         if microphone_enabled:
             self._start_ambient_voice()
@@ -136,6 +139,20 @@ class JarvisHUD(tk.Frame):
             self.root.after_idle(self._connect_gmail)
         self.root.after_idle(lambda: self.root.attributes("-fullscreen", True))
         self._animate_reactor()
+
+    def _start_floating_jarvis_icon(self):
+        if self.is_shutting_down:
+            return
+        try:
+            from jarvis.floating_icon import FloatingJarvisIcon
+            self.floating_jarvis_icon = FloatingJarvisIcon(self.root, self._show_from_menu_bar)
+            from pynput import keyboard
+            self.floating_icon_hotkey = keyboard.GlobalHotKeys({
+                "<alt>+z": lambda: self.root.after(0, self.floating_jarvis_icon.toggle)
+            })
+            self.floating_icon_hotkey.start()
+        except Exception:
+            logger.exception("Could not start the floating Jarvis icon")
 
     def _start_discord_bot(self):
         if self.is_shutting_down:
@@ -155,6 +172,10 @@ class JarvisHUD(tk.Frame):
 
     def _on_close(self):
         try:
+            if self.floating_icon_hotkey:
+                self.floating_icon_hotkey.stop()
+            if self.floating_jarvis_icon:
+                self.floating_jarvis_icon.close()
             if self.discord_bot:
                 self.discord_bot.stop()
             if self.on_close_callback:
