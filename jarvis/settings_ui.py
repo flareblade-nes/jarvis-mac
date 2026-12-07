@@ -206,6 +206,12 @@ def open_settings(parent_root, on_save_callback=None):
                    selectcolor="#0B1118", activebackground="#101720", activeforeground="#72C8D2",
                    highlightthickness=0).pack(anchor="w", pady=(0, 6))
 
+    idle_checkins_var = tk.BooleanVar(value=bool(config.get("idle_checkins_enabled", True)))
+    tk.Checkbutton(content, text="Friendly idle check-ins every 10 minutes", variable=idle_checkins_var,
+                   font=("Helvetica Neue", 10), fg="#E4EDF2", bg="#101720",
+                   selectcolor="#0B1118", activebackground="#101720", activeforeground="#72C8D2",
+                   highlightthickness=0).pack(anchor="w", pady=(0, 6))
+
     permission_defaults = {
         "microphone": True, "accessibility": True, "screen_recording": True,
         "camera": True, "files": True, "automation": True, "gmail": True,
@@ -334,6 +340,7 @@ def open_settings(parent_root, on_save_callback=None):
             "chat_font_family": chat_font_var.get().strip() or "Georgia",
             "chat_font_size": max(10, min(20, chat_size_var.get())),
             "silent_mode": silent_mode_var.get(),
+            "idle_checkins_enabled": idle_checkins_var.get(),
             "continuous_listening": False,
             "device_permissions": {key: variable.get() for key, variable in permission_vars.items()},
             "enable_intro": intro_var.get(),
