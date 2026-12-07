@@ -98,3 +98,7 @@ Jarvis can run as a bot in a server you choose. It responds only to the Discord 
 After you start a DM with Jarvis, it can send a friendly, funny, or informative note after 30 minutes without a DM exchange while the desktop app is running. Set `DISCORD_PROACTIVE_INTERVAL_MINUTES` to change the interval (minimum 15 minutes), or `DISCORD_PROACTIVE_MESSAGES=false` to disable proactive messages.
 
 Discord's [privileged-intent guidance](https://support-dev.discord.com/hc/en-us/articles/6207308062871-What-are-Privileged-Intents) explains when message content is available.
+After you start a DM with Jarvis, it sends three or four short, friendly, funny, or informative notes at random, well-spaced times each local day while the desktop app is running. The schedule is saved locally to avoid repeats after restart. Set `DISCORD_PROACTIVE_MESSAGES=false` in `.env` to disable it.
+
+The small animated desktop orb stays above other windows and across macOS Spaces; click it to show Jarvis. Press **Option + Z** to hide or restore it.
+
