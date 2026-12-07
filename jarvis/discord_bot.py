@@ -4,10 +4,33 @@ import asyncio
 import importlib.util
 import logging
 import os
+import random
 import threading
-import time
+from datetime import datetime, timedelta
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+
+def _random_daily_times(day, owner_id: int) -> list[datetime]:
+    """Return three or four reproducible, well-spaced random local times."""
+    rng = random.Random(f"{owner_id}:{day.isoformat()}")
+    count = rng.randint(3, 4)
+    minutes = []
+    attempts = 0
+    while len(minutes) < count and attempts < 2000:
+        candidate = rng.randint(9 * 60, 22 * 60)
+        if all(abs(candidate - chosen) >= 150 for chosen in minutes):
+            minutes.append(candidate)
+        attempts += 1
+    if len(minutes) < count:
+        minutes = [9 * 60 + (13 * 60 * i // (count - 1)) for i in range(count)]
+    return [datetime.combine(day, datetime.min.time()) + timedelta(minutes=value) for value in sorted(minutes)]
+
+
+def _save_checkin_state(path: Path, state: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(__import__("json").dumps(state), encoding="utf-8")
 
 
 def _message_chunks(message: str, limit: int = 1900) -> list[str]:
@@ -68,12 +91,17 @@ class DiscordBotService:
                     super().__init__(command_prefix=commands.when_mentioned, intents=intents)
                     self.brains = {}
                     self.brain_locks = {}
-                    self.dm_channel_id = None
-                    self.dm_last_activity = 0.0
+                    self.dm_channel_file = Path.home() / ".jarvis" / "discord_dm_channel_id"
                     try:
-                        self.dm_interval = max(15, int(os.getenv("DISCORD_PROACTIVE_INTERVAL_MINUTES", "30"))) * 60
-                    except ValueError:
-                        self.dm_interval = 30 * 60
+                        self.dm_channel_id = int(self.dm_channel_file.read_text(encoding="utf-8").strip())
+                    except (OSError, ValueError):
+                        self.dm_channel_id = None
+                    self.checkin_state_file = Path.home() / ".jarvis" / "discord_checkins.json"
+                    try:
+                        import json
+                        self.checkin_state = json.loads(self.checkin_state_file.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        self.checkin_state = {"date": "", "sent": []}
                     self.proactive_enabled = os.getenv("DISCORD_PROACTIVE_MESSAGES", "true").casefold() not in {
                         "0", "false", "no", "off"
                     }
@@ -92,8 +120,20 @@ class DiscordBotService:
 
                 async def proactive_dm_loop(self):
                     while not self.is_closed():
-                        await asyncio.sleep(30)
-                        if not self.proactive_enabled or not self.dm_channel_id or time.monotonic() - self.dm_last_activity < self.dm_interval:
+                        await asyncio.sleep(20)
+                        if not self.proactive_enabled or not self.dm_channel_id:
+                            continue
+                        now = datetime.now()
+                        day_key = now.date().isoformat()
+                        if self.checkin_state.get("date") != day_key:
+                            self.checkin_state = {"date": day_key, "sent": []}
+                        scheduled = _random_daily_times(now.date(), service.owner_id)
+                        due = next((slot for slot in scheduled if slot not in self.checkin_state["sent"] and slot <= now), None)
+                        if due is None:
+                            continue
+                        if now - due > timedelta(minutes=30):
+                            self.checkin_state["sent"].append(due.isoformat(timespec="minutes"))
+                            _save_checkin_state(self.checkin_state_file, self.checkin_state)
                             continue
                         brain, lock = get_brain(self.dm_channel_id, None)
                         try:
@@ -101,16 +141,16 @@ class DiscordBotService:
                                 lambda: _ask_locked(
                                     brain,
                                     lock,
-                                    "Send me one short, warm message as a friend-cum-assistant: choose a light funny observation, a surprising useful fact, or a friendly check-in. Keep it to at most two sentences, avoid repeating the recent conversation, and don't pretend you observed anything about me.",
+                                    "Send one spontaneous, warm Discord DM as a friend-cum-assistant. Pick a funny thought, a surprising useful fact, a tiny recommendation, or a friendly check-in. Keep it to at most two natural sentences, vary the topic, and don't pretend you observed anything about me.",
                                 )
                             )
                             channel = self.get_channel(self.dm_channel_id) or await self.fetch_channel(self.dm_channel_id)
                             for chunk in _message_chunks(message):
                                 await channel.send(chunk)
-                            self.dm_last_activity = time.monotonic()
+                            self.checkin_state["sent"].append(due.isoformat(timespec="minutes"))
+                            _save_checkin_state(self.checkin_state_file, self.checkin_state)
                         except Exception:
                             logger.exception("Proactive Discord DM failed")
-                            self.dm_last_activity = time.monotonic()
 
             bot = JarvisDiscordBot()
             self.bot = bot
@@ -150,7 +190,8 @@ class DiscordBotService:
                 if not message.content.strip():
                     return
                 bot.dm_channel_id = message.channel.id
-                bot.dm_last_activity = time.monotonic()
+                bot.dm_channel_file.parent.mkdir(parents=True, exist_ok=True)
+                bot.dm_channel_file.write_text(str(message.channel.id), encoding="utf-8")
                 try:
                     brain, lock = get_brain(message.channel.id, None)
                     answer = await asyncio.to_thread(
