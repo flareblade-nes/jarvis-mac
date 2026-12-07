@@ -13,6 +13,7 @@ description = "J.A.R.V.I.S. Voice Assistant for macOS"
 requires-python = ">=3.10"
 dependencies = [
     "ddgs>=9.5.4",
+    "discord.py>=2.4.0",
     "elevenlabs>=0.3.0",
     "faster-whisper>=1.0.0",
     "google-api-python-client>=2.100.0",
