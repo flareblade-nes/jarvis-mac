@@ -33,6 +33,13 @@ def _save_checkin_state(path: Path, state: dict) -> None:
     path.write_text(__import__("json").dumps(state), encoding="utf-8")
 
 
+def _discord_identity_context(user) -> str:
+    return (
+        f"[Discord identity: username={user.name!r}; display name={user.display_name!r}. "
+        "These identify the user when relevant. Address the user as 'sir'; do not use either name as a form of address.]\n\n"
+    )
+
+
 def _message_chunks(message: str, limit: int = 1900) -> list[str]:
     chunks = []
     remaining = str(message).strip()
@@ -141,7 +148,7 @@ class DiscordBotService:
                                 lambda: _ask_locked(
                                     brain,
                                     lock,
-                                    "Send one spontaneous, warm Discord DM as a friend-cum-assistant. Pick a funny thought, a surprising useful fact, a tiny recommendation, or a friendly check-in. Keep it to at most two natural sentences, vary the topic, and don't pretend you observed anything about me.",
+                                    "Send one spontaneous, warm Discord DM as a friend-cum-assistant. Address me as sir. Pick a funny thought, a surprising useful fact, a tiny recommendation, or a friendly check-in. Keep it to at most two natural sentences, vary the topic, and don't pretend you observed anything about me.",
                                 )
                             )
                             channel = self.get_channel(self.dm_channel_id) or await self.fetch_channel(self.dm_channel_id)
@@ -195,7 +202,9 @@ class DiscordBotService:
                 try:
                     brain, lock = get_brain(message.channel.id, None)
                     answer = await asyncio.to_thread(
-                        lambda: _ask_locked(brain, lock, message.content.strip())
+                        lambda: _ask_locked(
+                            brain, lock, _discord_identity_context(message.author) + message.content.strip()
+                        )
                     )
                     for chunk in _message_chunks(answer):
                         await message.channel.send(chunk)
@@ -207,6 +216,7 @@ class DiscordBotService:
 
             async def ask_brain(interaction: discord.Interaction, prompt: str) -> str:
                 brain, lock = get_brain(interaction.channel_id, interaction.guild_id)
+                prompt = _discord_identity_context(interaction.user) + prompt
                 return await asyncio.to_thread(lambda: _ask_locked(brain, lock, prompt))
 
             async def ask_command(interaction: discord.Interaction, prompt: str):
