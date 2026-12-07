@@ -1,7 +1,5 @@
 """Owner-restricted Discord bot integration for Jarvis."""
 
-from __future__ import annotations
-
 import asyncio
 import importlib.util
 import logging
@@ -56,8 +54,12 @@ class DiscordBotService:
             from discord import app_commands
             from discord.ext import commands
 
+            self.loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(self.loop)
             intents = discord.Intents.default()
-            intents.message_content = True
+            intents.message_content = os.getenv("DISCORD_MESSAGE_CONTENT", "").casefold() in {
+                "1", "true", "yes", "on"
+            }
             service = self
 
             class JarvisDiscordBot(commands.Bot):
@@ -206,8 +208,6 @@ class DiscordBotService:
                 callback=send_command,
             ))
             bot.tree.add_command(group)
-            self.loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(self.loop)
             self.loop.run_until_complete(bot.start(self.token))
         except ImportError:
             self._status("Discord support is not installed. Install the project dependencies and restart Jarvis.")
