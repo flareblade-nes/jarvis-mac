@@ -93,4 +93,8 @@ Jarvis can run as a bot in a server you choose. It responds only to the Discord 
 5. In **OAuth2 → URL Generator**, select the `bot` and `applications.commands` scopes. Grant only **View Channels**, **Send Messages**, and **Read Message History**, then use the generated URL to add the bot to your server.
 6. Restart Jarvis. In a server channel where the bot can speak, use `/jarvis ask`, `/jarvis summarize`, or `/jarvis send`.
 
+
+
+After you start a DM with Jarvis, it can send a friendly, funny, or informative note after 30 minutes without a DM exchange while the desktop app is running. Set `DISCORD_PROACTIVE_INTERVAL_MINUTES` to change the interval (minimum 15 minutes), or `DISCORD_PROACTIVE_MESSAGES=false` to disable proactive messages.
+
 Discord's [privileged-intent guidance](https://support-dev.discord.com/hc/en-us/articles/6207308062871-What-are-Privileged-Intents) explains when message content is available.
