@@ -106,6 +106,28 @@ class DiscordBotService:
                     bot.brain_locks[key] = threading.Lock()
                 return bot.brains[key], bot.brain_locks[key]
 
+            async def handle_direct_message(message: discord.Message):
+                if message.author.bot:
+                    return
+                if not isinstance(message.channel, discord.DMChannel):
+                    return
+                if message.author.id != service.owner_id:
+                    return
+                if not message.content.strip():
+                    return
+                try:
+                    brain, lock = get_brain(message.channel.id, None)
+                    answer = await asyncio.to_thread(
+                        lambda: _ask_locked(brain, lock, message.content.strip())
+                    )
+                    for chunk in _message_chunks(answer):
+                        await message.channel.send(chunk)
+                except Exception:
+                    logger.exception("Discord direct-message response failed")
+                    await message.channel.send("I couldn't complete that request. Please check Jarvis's local logs.")
+
+            bot.on_message = handle_direct_message
+
             async def ask_brain(interaction: discord.Interaction, prompt: str) -> str:
                 brain, lock = get_brain(interaction.channel_id, interaction.guild_id)
                 return await asyncio.to_thread(lambda: _ask_locked(brain, lock, prompt))
