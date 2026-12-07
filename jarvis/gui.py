@@ -98,6 +98,7 @@ class JarvisHUD(tk.Frame):
         self._boot_duration = 1.8
         self._status_text = ""
         self.voice_session_active = False
+        self.discord_bot = None
         self._status_fg = "#5CE1E6"
         self._status_border = "#344654"
         
@@ -125,6 +126,7 @@ class JarvisHUD(tk.Frame):
 
         self._build_ui()
         self._bind_events()
+        self.root.after(1200, self._start_discord_bot)
         if microphone_enabled:
             self._start_ambient_voice()
         else:
@@ -135,8 +137,26 @@ class JarvisHUD(tk.Frame):
         self.root.after_idle(lambda: self.root.attributes("-fullscreen", True))
         self._animate_reactor()
 
+    def _start_discord_bot(self):
+        if self.is_shutting_down:
+            return
+        try:
+            from jarvis.discord_bot import start_discord_bot
+
+            def report_status(message):
+                try:
+                    self.root.after(0, lambda: self._log_entry("System", message))
+                except tk.TclError:
+                    pass
+
+            self.discord_bot = start_discord_bot(report_status)
+        except Exception:
+            logger.exception("Could not start Discord bot integration")
+
     def _on_close(self):
         try:
+            if self.discord_bot:
+                self.discord_bot.stop()
             if self.on_close_callback:
                 self.on_close_callback()
             if hasattr(self, 'voice_pipeline'):
