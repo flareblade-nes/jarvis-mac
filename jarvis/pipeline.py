@@ -15,7 +15,7 @@ from typing import Optional, Generator, Callable, Any
 from collections import deque
 
 logger = logging.getLogger(__name__)
-AMBIENT_SILENCE_SECONDS = 1.0
+AMBIENT_SILENCE_SECONDS = 2.0
 
 @dataclass
 class LatencyReport:
@@ -217,6 +217,8 @@ class VoicePipeline:
         self._processing = False
         self._speech_interrupted = threading.Event()
         self.audio_error = ""
+        self.audio_level = 0.0
+        self.meter_enabled = False
         self._ambient_enabled = False
         # Bound backlog tightly so wake detection always processes fresh audio.
         self._ambient_audio_queue = queue.Queue(maxsize=8)
@@ -224,7 +226,7 @@ class VoicePipeline:
         self._ambient_wake_callback = None
         self._ambient_speech_callback = None
         self._ambient_ready_callback = None
-        self._ambient_voice_setup_callback = None
+        self._assistant_speaking = lambda: False
         self._ambient_thread = None
         self._ambient_stop = threading.Event()
         self._ambient_stt_executor = None
@@ -248,17 +250,33 @@ class VoicePipeline:
         
         self._running = True
         self._audio_buffer = []
+
+        try:
+            from jarvis.speaker import is_speaking
+            self._assistant_speaking = is_speaking
+        except Exception:
+            self._assistant_speaking = lambda: False
         
         def audio_callback(indata, frames, time_info, status):
+            if self.meter_enabled:
+                samples = indata.astype(np.float32)
+                self.audio_level = min(1.0, float(np.sqrt(np.mean(samples * samples))) / 32768.0)
             if self._ambient_enabled:
-                try:
-                    self._ambient_audio_queue.put_nowait(indata.copy())
-                except queue.Full:
+                if self._assistant_speaking():
                     try:
-                        self._ambient_audio_queue.get_nowait()
-                        self._ambient_audio_queue.put_nowait(indata.copy())
+                        while True:
+                            self._ambient_audio_queue.get_nowait()
                     except queue.Empty:
                         pass
+                else:
+                    try:
+                        self._ambient_audio_queue.put_nowait(indata.copy())
+                    except queue.Full:
+                        try:
+                            self._ambient_audio_queue.get_nowait()
+                            self._ambient_audio_queue.put_nowait(indata.copy())
+                        except queue.Empty:
+                            pass
             if self._is_recording:
                 self._audio_buffer.append(indata.copy())
                 # Process through VAD for auto-endpointing
@@ -290,7 +308,6 @@ class VoicePipeline:
         on_wake=None,
         on_speech_activity=None,
         on_ready=None,
-        on_voice_setup=None,
     ) -> None:
         """Listen for speech or a wake word on the existing mic stream."""
         if self._ambient_enabled:
@@ -299,32 +316,29 @@ class VoicePipeline:
         self._ambient_wake_callback = on_wake
         self._ambient_speech_callback = on_speech_activity
         self._ambient_ready_callback = on_ready
-        self._ambient_voice_setup_callback = on_voice_setup
-        # Wake once, then use the enrolled voice for the rest of this app session.
+        # Wake once, then keep hands-free listening active for this app session.
         self._ambient_enabled = True
-        self._ambient_stop.clear()
+        self._ambient_stop = threading.Event()
+        stop_event = self._ambient_stop
         self._ambient_stt_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jarvis-wake-stt")
-        self._ambient_thread = threading.Thread(target=self._ambient_loop, daemon=True)
+        stt_executor = self._ambient_stt_executor
+        self._ambient_thread = threading.Thread(
+            target=self._ambient_loop,
+            args=(stop_event, stt_executor), daemon=True
+        )
         self._ambient_thread.start()
 
-    def _ambient_loop(self) -> None:
+    def _ambient_loop(self, stop_event, stt_executor) -> None:
         detector = None
         try:
             from openwakeword.vad import VAD
-            from jarvis.speaker_verification import SpeakerVerifier
             from jarvis.wakeword import WakeWordDetector
 
             speech_vad = VAD(n_threads=1)
             detector = WakeWordDetector(vad_threshold=0.5)
-            speaker = SpeakerVerifier()
-            if self._ambient_voice_setup_callback:
-                self._ambient_voice_setup_callback("loading")
-            speaker.load()
         except Exception as exc:
             self._ambient_enabled = False
-            logger.exception("Voice verification setup failed: %s", exc)
-            if self._ambient_voice_setup_callback:
-                self._ambient_voice_setup_callback("unavailable")
+            logger.exception("Wake-word setup failed: %s", exc)
             return
 
         def warm_stt():
@@ -335,37 +349,58 @@ class VoicePipeline:
                 logger.exception("Could not warm the speech recognizer")
 
         threading.Thread(target=warm_stt, name="jarvis-stt-warmup", daemon=True).start()
-        logger.info("Voice verification ready; waiting for enrollment speech")
+        phase = "wake"
+        logger.info("Wake-word listener ready")
         if self._ambient_ready_callback:
             self._ambient_ready_callback()
-        if self._ambient_voice_setup_callback:
-            self._ambient_voice_setup_callback("prompt")
 
         frame_buffer = np.empty(0, dtype=np.int16)
-        phase = "enrolling"
-        enrollment_audio = []
-        enrollment_last_speech = 0.0
-        enrollment_future = None
         candidate_audio = []
         candidate_started = False
         candidate_last_speech = 0.0
         candidate_future = None
-        candidate_future_audio = None
-        verification_future = None
-        verification_kind = None
-        verification_command = ""
         capture = []
         recording = False
         speech_active = False
         last_speech_at = 0.0
-        first_command_deadline = 0.0
+        transcription_future = None
         recent_chunks = deque(maxlen=12)
-        def verify_and_transcribe(audio):
-            if not speaker.verify(audio):
-                return False, ""
-            return True, self._stt.transcribe(audio) or ""
+        assistant_was_speaking = False
 
-        while not self._ambient_stop.is_set():
+        while not stop_event.is_set():
+            if self._assistant_speaking():
+                if not assistant_was_speaking:
+                    frame_buffer = np.empty(0, dtype=np.int16)
+                    candidate_audio = []
+                    candidate_started = False
+                    if candidate_future is not None:
+                        candidate_future.cancel()
+                        candidate_future = None
+                    if transcription_future is not None:
+                        transcription_future.cancel()
+                        transcription_future = None
+                        if phase == "transcribing":
+                            phase = "active"
+                    capture = []
+                    if recording and self._ambient_speech_callback:
+                        self._ambient_speech_callback(False)
+                    recording = False
+                    speech_active = False
+                    recent_chunks.clear()
+                    assistant_was_speaking = True
+                try:
+                    while True:
+                        self._ambient_audio_queue.get_nowait()
+                except queue.Empty:
+                    pass
+                time.sleep(0.02)
+                continue
+            if assistant_was_speaking:
+                frame_buffer = np.empty(0, dtype=np.int16)
+                recent_chunks.clear()
+                speech_vad.reset_states()
+                detector.reset()
+                assistant_was_speaking = False
             try:
                 frame = self._ambient_audio_queue.get(timeout=0.1).reshape(-1).astype(np.int16, copy=False)
             except queue.Empty:
@@ -387,41 +422,6 @@ class VoicePipeline:
                 elif phase == "wake":
                     recent_chunks.clear()
 
-                if phase == "enrolling":
-                    if clear_speech:
-                        if enrollment_audio and now - enrollment_last_speech > 1.2:
-                            enrollment_audio = []
-                        enrollment_audio.append(chunk.copy())
-                        enrollment_last_speech = now
-                        if sum(len(part) for part in enrollment_audio) >= int(self.sample_rate * 3.2):
-                            sample = np.concatenate(enrollment_audio)
-                            enrollment_audio = []
-                            phase = "enrollment_processing"
-                            if self._ambient_voice_setup_callback:
-                                self._ambient_voice_setup_callback("processing")
-                            enrollment_future = self._ambient_stt_executor.submit(speaker.enroll, sample)
-                    elif enrollment_audio and now - enrollment_last_speech > 1.2:
-                        enrollment_audio = []
-
-                if enrollment_future is not None and enrollment_future.done():
-                    try:
-                        enrolled = bool(enrollment_future.result())
-                    except Exception:
-                        logger.exception("Voice enrollment failed")
-                        enrolled = False
-                    enrollment_future = None
-                    if enrolled:
-                        phase = "wake"
-                        speech_vad.reset_states()
-                        detector.reset()
-                        logger.info("Voice enrolled for this session")
-                        if self._ambient_voice_setup_callback:
-                            self._ambient_voice_setup_callback("ready")
-                    else:
-                        phase = "enrolling"
-                        if self._ambient_voice_setup_callback:
-                            self._ambient_voice_setup_callback("prompt")
-
                 if candidate_future is not None and candidate_future.done():
                     try:
                         heard = (candidate_future.result() or "").strip()
@@ -431,60 +431,25 @@ class VoicePipeline:
                     candidate_future = None
                     match = re.match(r"^(?:hey\s+)?jarvis\b[\s,.:;!?-]*(.*)$", heard, re.I)
                     if phase == "wake" and match:
-                        verification_command = match.group(1).strip()
+                        command = match.group(1).strip()
                         if self._ambient_wake_callback:
                             self._ambient_wake_callback()
-                        first_command_deadline = now + 5.0
-                        phase = "first_command"
-                        if verification_command and candidate_future_audio is not None:
-                            verification_future = self._ambient_stt_executor.submit(
-                                speaker.verify, candidate_future_audio
-                            )
-                            verification_kind = "wake_candidate"
-                        candidate_future_audio = None
-                        logger.info("Wake word recognized; awaiting verified voice")
+                        phase = "active"
+                        recent_chunks.clear()
+                        if command and self._ambient_callback:
+                            self._ambient_callback(command)
+                        logger.info("Wake word recognized; hands-free session activated")
 
-                if verification_future is not None and verification_future.done():
+                if transcription_future is not None and transcription_future.done():
                     try:
-                        accepted = bool(verification_future.result())
-                        transcript = verification_command if verification_kind == "wake_candidate" else ""
-                        if verification_kind in {"first", "active"}:
-                            accepted, transcript = verification_future.result()
+                        transcript = (transcription_future.result() or "").strip()
                     except Exception:
-                        logger.exception("Speaker verification failed")
-                        accepted, transcript = False, ""
-                    kind = verification_kind
-                    verification_future = None
-                    verification_kind = None
-                    verification_command = ""
-                    if accepted:
-                        phase = "active"
-                        if self._ambient_voice_setup_callback:
-                            self._ambient_voice_setup_callback("session_active")
-                        if transcript:
-                            transcript = re.sub(
-                                r"^(?:hey\s+)?jarvis\b[\s,.:;!?-]*", "", transcript,
-                                flags=re.I,
-                            ).strip()
-                            if transcript and self._ambient_callback:
-                                self._ambient_callback(transcript)
-                    elif kind == "active":
-                        phase = "active"
-                        if self._ambient_voice_setup_callback:
-                            self._ambient_voice_setup_callback("not_recognized")
-                    elif now >= first_command_deadline:
-                        phase = "wake"
-                        detector.reset()
-                        if self._ambient_voice_setup_callback:
-                            self._ambient_voice_setup_callback("ready")
-                    else:
-                        phase = "first_command"
-
-                if phase == "first_command" and now >= first_command_deadline and not recording:
-                    phase = "wake"
-                    detector.reset()
-                    if self._ambient_voice_setup_callback:
-                        self._ambient_voice_setup_callback("ready")
+                        logger.exception("Speech transcription failed")
+                        transcript = ""
+                    transcription_future = None
+                    phase = "active"
+                    if transcript and self._ambient_callback:
+                        self._ambient_callback(transcript)
 
                 if phase == "wake":
                     if candidate_started:
@@ -494,9 +459,8 @@ class VoicePipeline:
                         elif candidate_audio:
                             candidate_audio.append(chunk.copy())
                             if now - candidate_last_speech >= AMBIENT_SILENCE_SECONDS and candidate_future is None:
-                                candidate_future_audio = np.concatenate(candidate_audio)
-                                candidate_future = self._ambient_stt_executor.submit(
-                                    self._stt.transcribe, candidate_future_audio
+                                candidate_future = stt_executor.submit(
+                                    self._stt.transcribe, np.concatenate(candidate_audio)
                                 )
                                 candidate_audio = []
                                 candidate_started = False
@@ -507,61 +471,50 @@ class VoicePipeline:
 
                     try:
                         if detector.detect(chunk):
-                            phase = "first_command"
-                            first_command_deadline = now + 5.0
+                            phase = "active"
                             if candidate_future is not None:
                                 candidate_future.cancel()
                                 candidate_future = None
                             candidate_audio = []
                             candidate_started = False
-                            capture = list(recent_chunks)
-                            recording = bool(capture)
-                            last_speech_at = now
-                            speech_active = recording
+                            capture = []
+                            recording = False
+                            speech_active = False
+                            recent_chunks.clear()
                             speech_vad.reset_states()
                             detector.reset()
-                            logger.info("Wake phrase detected; verifying speaker")
+                            logger.info("Wake phrase detected; hands-free session activated")
                             if self._ambient_wake_callback:
                                 self._ambient_wake_callback()
                     except Exception:
                         logger.exception("Wake-word inference failed")
                     continue
 
-                if phase in {"first_command", "active"}:
+                if phase == "active":
                     if clear_speech:
                         if not recording:
                             recording = True
                             capture = list(recent_chunks)
-                            capture_started_at = now
                             speech_active = True
                             if self._ambient_speech_callback:
                                 self._ambient_speech_callback(True)
-                        capture.append(chunk.copy())
+                        else:
+                            capture.append(chunk.copy())
                         last_speech_at = now
                     elif recording:
                         capture.append(chunk.copy())
 
-                    if phase == "first_command" and not recording and now >= first_command_deadline:
-                        phase = "wake"
-                        detector.reset()
-                        if self._ambient_voice_setup_callback:
-                            self._ambient_voice_setup_callback("ready")
                     if recording and now - last_speech_at >= AMBIENT_SILENCE_SECONDS:
                         audio = np.concatenate(capture) if capture else np.empty(0, dtype=np.int16)
                         recording = False
                         capture = []
+                        recent_chunks.clear()
                         if speech_active and self._ambient_speech_callback:
                             self._ambient_speech_callback(False)
                         speech_active = False
-                        kind = "first" if phase == "first_command" else "active"
                         if len(audio) >= self.sample_rate // 2:
-                            verification_kind = kind
-                            verification_future = self._ambient_stt_executor.submit(
-                                verify_and_transcribe, audio
-                            )
-                            phase = "verifying"
-                        elif kind == "first":
-                            phase = "first_command"
+                            transcription_future = stt_executor.submit(self._stt.transcribe, audio)
+                            phase = "transcribing"
 
     def stop_ambient(self) -> None:
         self._ambient_enabled = False
