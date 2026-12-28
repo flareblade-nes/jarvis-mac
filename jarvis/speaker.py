@@ -22,6 +22,30 @@ _voice = None
 _voice_lock = threading.Lock()
 _audio_queue = queue.Queue()
 _stop_event = threading.Event()
+_speech_active = threading.Event()
+_speech_state_lock = threading.Lock()
+_speech_count = 0
+_gradium_status = "Not used yet"
+
+
+def gradium_status():
+    return _gradium_status
+
+def is_speaking():
+    return _speech_active.is_set()
+
+def _begin_speech():
+    global _speech_count
+    with _speech_state_lock:
+        _speech_count += 1
+        _speech_active.set()
+
+def _finish_speech():
+    global _speech_count
+    with _speech_state_lock:
+        _speech_count = max(0, _speech_count - 1)
+        if _speech_count == 0:
+            _speech_active.clear()
 
 def _get_voice():
     global _voice
@@ -80,32 +104,37 @@ def _playback_worker():
         audio_path = _audio_queue.get()
         if audio_path is None:
             break
-        
-        if not _stop_event.is_set() and os.path.exists(audio_path):
-            try:
-                proc = subprocess.Popen(["afplay", audio_path])
-                while proc.poll() is None:
-                    if _stop_event.is_set():
-                        proc.terminate()
-                        break
-                    subprocess.run(["sleep", "0.02"])
-            except Exception:
-                pass
-            finally:
-                if os.path.exists(audio_path):
-                    try:
-                        os.remove(audio_path)
-                    except Exception:
-                        pass
-
-        _audio_queue.task_done()
+        try:
+            if not _stop_event.is_set() and os.path.exists(audio_path):
+                try:
+                    proc = subprocess.Popen(["afplay", audio_path])
+                    while proc.poll() is None:
+                        if _stop_event.is_set():
+                            proc.terminate()
+                            break
+                        subprocess.run(["sleep", "0.02"])
+                except Exception:
+                    pass
+                finally:
+                    if os.path.exists(audio_path):
+                        try:
+                            os.remove(audio_path)
+                        except Exception:
+                            pass
+        finally:
+            _finish_speech()
+            _audio_queue.task_done()
 
 threading.Thread(target=_playback_worker, daemon=True).start()
 
 def stop_speaking():
     _stop_event.set()
+    dropped = 0
     with _audio_queue.mutex:
+        dropped = sum(path is not None for path in _audio_queue.queue)
         _audio_queue.queue.clear()
+    for _ in range(dropped):
+        _finish_speech()
 
 def _use_daniel(text):
     """Use Daniel when the spoken text contains at least 800 words."""
@@ -117,50 +146,66 @@ def speak_full(text):
     if not cleaned:
         return
 
+    _begin_speech()
     _stop_event.clear()
     use_daniel = _use_daniel(cleaned)
     word_count = len(cleaned.split())
     logger.info("Speech voice selected: %s (%d words)", "Daniel" if use_daniel else "Gradium", word_count)
 
     def _producer():
+        global _gradium_status
         tmp_wav = tempfile.NamedTemporaryFile(delete=False, suffix=".wav").name
         success = False
-        if not use_daniel:
-            # Prefer Gradium's streaming voice for concise, one-paragraph replies.
-            try:
-                from jarvis.gradium_tts import stream_and_play
-                if stream_and_play(cleaned, _stop_event):
-                    return
-            except Exception as e:
-                logger.warning("Gradium streaming voice unavailable: %s", e)
+        queued = False
+        try:
+            if not use_daniel:
+                # Prefer Gradium's streaming voice for concise, one-paragraph replies.
+                try:
+                    from jarvis.gradium_tts import stream_and_play
+                    if stream_and_play(cleaned, _stop_event):
+                        _gradium_status = "Connected"
+                        _finish_speech()
+                        return
+                except Exception as e:
+                    logger.warning("Gradium streaming voice unavailable: %s", e)
 
-            # Buffered Gradium keeps the same voice if live audio playback is unavailable.
-            try:
-                from jarvis.gradium_tts import synthesize_wav
-                wav_bytes = synthesize_wav(cleaned)
-                if wav_bytes and not _stop_event.is_set():
-                    with open(tmp_wav, "wb") as audio_file:
-                        audio_file.write(wav_bytes)
+                # Buffered Gradium keeps the same voice if live audio playback is unavailable.
+                try:
+                    from jarvis.gradium_tts import synthesize_wav
+                    wav_bytes = synthesize_wav(cleaned)
+                    if wav_bytes and not _stop_event.is_set():
+                        with open(tmp_wav, "wb") as audio_file:
+                            audio_file.write(wav_bytes)
+                        success = True
+                        _gradium_status = "Connected"
+                except Exception as e:
+                    logger.warning("Gradium synthesis unavailable for this short reply: %s", e)
+                if not success and not _stop_event.is_set():
+                    _gradium_status = "Unavailable · check Gradium configuration and connection"
+
+            if (use_daniel or not success) and not _stop_event.is_set():
+                try:
+                    subprocess.run(
+                        ["say", "-v", "Daniel", "-r", "185", "-o", tmp_wav, "--data-format=LEF32@22050", cleaned],
+                        check=True,
+                    )
                     success = True
-            except Exception as e:
-                logger.warning("Gradium synthesis unavailable for this short reply: %s", e)
+                except Exception as e:
+                    logger.error("macOS speech fallback failed: %s", e)
 
-        if use_daniel and not _stop_event.is_set():
-            try:
-                subprocess.run(
-                    ["say", "-v", "Daniel", "-r", "185", "-o", tmp_wav, "--data-format=LEF32@22050", cleaned],
-                    check=True,
-                )
-                success = True
-            except Exception as e:
-                logger.error("macOS Daniel speech synthesis failed: %s", e)
-
-        if success and not _stop_event.is_set():
-            _audio_queue.put(tmp_wav)
-        elif os.path.exists(tmp_wav):
-            try:
-                os.remove(tmp_wav)
-            except Exception:
-                pass
+            if success and not _stop_event.is_set():
+                queued = True
+                _audio_queue.put(tmp_wav)
+            else:
+                _finish_speech()
+        except Exception:
+            _finish_speech()
+            raise
+        finally:
+            if not queued and os.path.exists(tmp_wav):
+                try:
+                    os.remove(tmp_wav)
+                except Exception:
+                    pass
 
     threading.Thread(target=_producer, daemon=True).start()
