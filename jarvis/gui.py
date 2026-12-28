@@ -100,12 +100,21 @@ class JarvisHUD(tk.Frame):
         self._status_text = ""
         self.voice_session_active = False
         self.discord_bot = None
+        self.discord_status = "Not connected"
+        self.gmail_status = "Not checked yet"
+        self.model_status = "Not checked yet"
+        self.widget_chat = None
+        self.widget_append = None
+        self.checkup_window = None
         self.floating_jarvis_icon = None
         self.floating_icon_hotkey = None
+        self.microphone_muted = bool(self.config_data.get("microphone_muted", False))
+        self._last_user_activity_at = time.monotonic()
+        self._last_idle_checkin_at = None
         self._status_fg = "#5CE1E6"
         self._status_border = "#344654"
         
-        self.root.protocol("WM_DELETE_WINDOW", self._trigger_shutdown)
+        self.root.protocol("WM_DELETE_WINDOW", self._hide_to_menu_bar)
 
         self.pack(fill="both", expand=True)
 
@@ -118,7 +127,7 @@ class JarvisHUD(tk.Frame):
             use_vad=False,
         )
         device_permissions = self.config_data.get("device_permissions", {})
-        microphone_enabled = device_permissions.get("microphone", True)
+        microphone_enabled = device_permissions.get("microphone", True) and not self.microphone_muted
         if microphone_enabled:
             self.voice_pipeline.start()
 
@@ -133,6 +142,9 @@ class JarvisHUD(tk.Frame):
         self.root.after(1200, self._start_discord_bot)
         if microphone_enabled:
             self._start_ambient_voice()
+        elif self.microphone_muted:
+            self._update_status("MICROPHONE MUTED", "#FFB140", "#FFB140")
+            self.voice_mode_label.configure(text="◉  MICROPHONE MUTED")
         else:
             self._update_status("MICROPHONE OFF · ENABLE IN SETTINGS", "#FFB140", "#FFB140")
             self.voice_mode_label.configure(text="◉  MICROPHONE OFF")
@@ -140,13 +152,32 @@ class JarvisHUD(tk.Frame):
             self.root.after_idle(self._connect_gmail)
         self.root.after_idle(lambda: self.root.attributes("-fullscreen", True))
         self._animate_reactor()
+        self.root.after(1000, self._check_idle_conversation)
+        self.root.after(1500, self._check_task_reminders)
+
+    def _on_close(self):
+        try:
+            if self.floating_icon_hotkey:
+                self.floating_icon_hotkey.stop()
+            if self.floating_jarvis_icon:
+                self.floating_jarvis_icon.close()
+            if self.discord_bot:
+                self.discord_bot.stop()
+            if self.on_close_callback:
+                self.on_close_callback()
+            if hasattr(self, 'voice_pipeline'):
+                self.voice_pipeline.shutdown()
+        finally:
+            if getattr(self, "menu_bar", None):
+                self.menu_bar.close()
+            self.root.destroy()
 
     def _start_floating_jarvis_icon(self):
         if self.is_shutting_down:
             return
         try:
             from jarvis.floating_icon import FloatingJarvisIcon
-            self.floating_jarvis_icon = FloatingJarvisIcon(self.root, self._show_from_menu_bar)
+            self.floating_jarvis_icon = FloatingJarvisIcon(self.root, self._toggle_widget_chat)
             from pynput import keyboard
             self.floating_icon_hotkey = keyboard.GlobalHotKeys({
                 "<alt>+z": lambda: self.root.after(0, self.floating_jarvis_icon.toggle)
@@ -163,28 +194,147 @@ class JarvisHUD(tk.Frame):
 
             def report_status(message):
                 try:
-                    self.root.after(0, lambda: self._log_entry("System", message))
+                    def update():
+                        self.discord_status = message
+                        self._log_entry("System", message)
+                    self.root.after(0, update)
                 except tk.TclError:
                     pass
 
             self.discord_bot = start_discord_bot(report_status)
+            if not self.discord_bot:
+                self.discord_status = "Not configured · check Discord settings"
         except Exception:
             logger.exception("Could not start Discord bot integration")
 
-    def _on_close(self):
+    def _hide_to_menu_bar(self):
+        if not self.is_shutting_down:
+            self.root.withdraw()
+
+    def _toggle_widget_chat(self):
+        from jarvis.desktop_panels import compact_chat
+        if self.widget_chat and self.widget_chat.winfo_exists():
+            self.widget_chat.destroy()
+            self.widget_chat = None
+            self.widget_append = None
+            return
+        self.widget_chat, self.widget_append = compact_chat(
+            self.root, self.brain.conversation_history, self._submit_text, self._show_from_menu_bar
+        )
+
+    def _search_chats(self):
+        from jarvis.desktop_panels import search_chats
+
+        def select(thread, persona, content):
+            thread["persona"] = persona
+            self._activate_chat(thread)
+            self._show_conversation()
+            position = self.txt_console.search(content[:80], "1.0", stopindex=tk.END)
+            if position:
+                self.txt_console.see(position)
+
+        search_chats(self.root, self.chat_threads, select)
+
+    def _open_tasks(self):
+        from jarvis.desktop_panels import task_panel
+        task_panel(self.root)
+
+    def _check_task_reminders(self):
+        if self.is_shutting_down:
+            return
         try:
-            if self.floating_icon_hotkey:
-                self.floating_icon_hotkey.stop()
-            if self.floating_jarvis_icon:
-                self.floating_jarvis_icon.close()
-            if self.discord_bot:
-                self.discord_bot.stop()
-            if self.on_close_callback:
-                self.on_close_callback()
-            if hasattr(self, 'voice_pipeline'):
-                self.voice_pipeline.shutdown()
-        finally:
-            self.root.destroy()
+            from jarvis.task_reminders import take_due_reminders
+            for task in take_due_reminders():
+                message = f"Reminder, sir. {task['title']} is due at {task['due'].replace('T', ' ')[:16]}."
+                self._log_entry("J.A.R.V.I.S.", message)
+                notice = tk.Toplevel(self.root)
+                notice.title("Jarvis reminder")
+                notice.attributes("-topmost", True)
+                notice.configure(bg="#101720")
+                tk.Label(notice, text=message, bg="#101720", fg="#D9EDF5", wraplength=340,
+                         justify="left", padx=16, pady=14).pack()
+                tk.Button(notice, text="Dismiss", command=notice.destroy, bg="#243340",
+                          fg="#72C8D2", relief="flat").pack(pady=(0, 10))
+                if not self.config_data.get("silent_mode", False):
+                    threading.Thread(target=speak_full, args=(message,), daemon=True).start()
+        except OSError:
+            logger.exception("Could not load task reminders")
+        self.root.after(15000, self._check_task_reminders)
+
+    def _service_status(self):
+        from jarvis.gradium_tts import is_configured
+        from jarvis.speaker import gradium_status
+        from jarvis.mail import has_gmail_token
+        voice = gradium_status() if is_configured() else "Not configured · check Gradium setup"
+        mic = "Input stream running" if getattr(self.voice_pipeline, "_running", False) else "Unavailable · check microphone access"
+        if self.microphone_muted:
+            mic = "Muted"
+        return {"Microphone": mic, "Gradium": voice, "Discord": self.discord_status,
+                "Gmail": self.gmail_status if self.gmail_status != "Not checked yet" else
+                ("Account token present · connection unverified" if has_gmail_token() else "Not connected · connect Gmail"),
+                "Language model": self.model_status}
+
+    def _open_checkup(self):
+        if self.checkup_window and self.checkup_window.winfo_exists():
+            self.checkup_window.lift()
+            return
+        from jarvis.desktop_panels import checkup_panel
+        from jarvis.permissions import permission_checkup
+
+        def permissions():
+            return permission_checkup(self.config_data.get("device_permissions", {}),
+                                      getattr(self.voice_pipeline, "_running", False))
+
+        self.checkup_window = checkup_panel(self.root, self._service_status, permissions,
+                                            self.voice_pipeline, self._connect_gmail, self._check_model,
+                                            self._retry_discord, self._test_voice)
+
+    def _check_model(self):
+        self.model_status = "Checking connection…"
+
+        def check():
+            try:
+                client, model, local = self.brain._get_chat_backend(load_config())
+                if not client:
+                    raise RuntimeError("No model backend configured")
+                available = client.with_options(timeout=8).models.list()
+                found = any(item.id == model for item in available.data)
+                provider = "Ollama" if local else "Groq"
+                status = f"{provider} connected" if found else f"{provider} connected · selected model unavailable"
+            except Exception:
+                logger.exception("Model connection check failed")
+                status = "Unavailable · check Groq or Ollama connection and model settings"
+            self.model_status = status
+
+        threading.Thread(target=check, daemon=True).start()
+
+    def _retry_discord(self):
+        if self.discord_bot and self.discord_bot.thread.is_alive():
+            return
+        self.discord_status = "Connecting…"
+        self._start_discord_bot()
+
+    def _test_voice(self):
+        threading.Thread(target=speak_full, args=("Jarvis voice test. Audio is ready, sir.",), daemon=True).start()
+
+    def _show_from_menu_bar(self):
+        if self.is_shutting_down:
+            return
+        self.root.deiconify()
+        self.root.lift()
+        self.root.attributes("-fullscreen", True)
+
+    def _install_menu_bar(self):
+        try:
+            from jarvis.macos_menu import MenuBarController
+
+            self.menu_bar = MenuBarController({
+                "show": lambda: self.root.after(0, self._show_from_menu_bar),
+                "settings": lambda: self.root.after(0, self._open_settings_dialog),
+                "quit": lambda: self.root.after(0, self._trigger_shutdown),
+            })
+        except Exception:
+            logger.exception("Could not create the macOS menu bar item")
 
     def _trigger_shutdown(self):
         if self.is_shutting_down:
@@ -304,6 +454,8 @@ class JarvisHUD(tk.Frame):
         self.lbl_header_status = tk.Label(header, text="●  ONLINE", font=("Helvetica Neue", 9, "bold"),
                                           fg="#45D6AF", bg="#1A2733", padx=13, pady=9)
         self.lbl_header_status.grid(row=0, column=1, padx=(3, 14))
+        self.lbl_header_status.configure(cursor="hand2")
+        self.lbl_header_status.bind("<Button-1>", lambda event: self._open_checkup())
         self.lbl_clock = tk.Label(header, text="", font=("Helvetica Neue", 10, "bold"),
                                   fg="#C7E3EF", bg="#121B25", justify="right", padx=13, pady=7)
         self.lbl_clock.grid(row=0, column=3, padx=(8, 12), sticky="e")
@@ -365,7 +517,7 @@ class JarvisHUD(tk.Frame):
                  fg="#64899C", bg="#151F2A").pack(anchor="w", padx=9, pady=(8, 4))
         keycap = tk.Frame(voice_hint, bg="#253543", highlightthickness=1, highlightbackground="#28617A")
         keycap.pack(anchor="w", padx=8, pady=(0, 8))
-        self.voice_mode_label = tk.Label(keycap, text="◉  VOICE CHECK REQUIRED", font=("Helvetica Neue", 8, "bold"),
+        self.voice_mode_label = tk.Label(keycap, text="◉  SAY JARVIS ONCE", font=("Helvetica Neue", 8, "bold"),
                  fg=accent, bg="#253543", padx=7, pady=4)
         self.voice_mode_label.pack()
 
@@ -388,10 +540,10 @@ class JarvisHUD(tk.Frame):
         config_card.grid(row=1, column=0, sticky="ew", pady=(0, 10))
         self._section_title(config_card, "model", "ACTIVE MODEL", bottom=(4, 4))
         self.model_options = {
+            "qwen/qwen3.8-27b": "Qwen 3.8 27B (preview)",
             "openai/gpt-oss-120b": "GPT-OSS 120B",
-            "llama-3.3-70b-versatile": "Llama 3.3 70B",
         }
-        current_model = self.config_data.get("model", "openai/gpt-oss-120b")
+        current_model = self.config_data.get("model", "qwen/qwen3.8-27b")
         self.model_var = tk.StringVar(value=self.model_options.get(current_model, current_model))
         self.model_dropdown = self._rounded_panel(config_card, "#1B2835", "#344654", cursor="hand2")
         self.model_dropdown.pack(fill="x", padx=10, pady=(0, 12))
@@ -530,6 +682,9 @@ class JarvisHUD(tk.Frame):
                   font=("Helvetica Neue", 8, "bold"), bg="#1A2733", fg=accent,
                   activebackground="#293A48", activeforeground="#FFFFFF",
                   relief="flat", bd=0, padx=8, pady=5, cursor="hand2").pack(side="right")
+        for label, command in (("Search", self._search_chats), ("Tasks", self._open_tasks)):
+            tk.Button(chat_controls, text=label, command=command, bg="#1A2733", fg=accent,
+                      relief="flat", bd=0, padx=7, pady=5, cursor="hand2").pack(side="right", padx=2)
         self._refresh_chat_controls()
 
         console_outer = self._rounded_panel(self.right_pane, "#263543", "#263543")
@@ -537,11 +692,20 @@ class JarvisHUD(tk.Frame):
         console_outer.grid(row=1, column=0, sticky="nsew", pady=(0, 9))
         console_outer.rowconfigure(0, weight=1)
         console_outer.columnconfigure(0, weight=1)
+        self.chat_scrollbar = tk.Scrollbar(
+            console_outer, orient="vertical", width=9, command=lambda *args: self.txt_console.yview(*args),
+            bg="#22313D", troughcolor="#0D141C", activebackground="#59CFE0",
+            relief="flat", bd=0, highlightthickness=0,
+        )
+        self.chat_scrollbar.grid(row=0, column=1, sticky="ns", padx=(0, 5), pady=5)
         self.txt_console = tk.Text(
             console_outer, bg="#0D141C", fg="#A8C9D8", font=(self.chat_serif_family, self.chat_font_size),
-            relief="flat", highlightthickness=0, padx=17, pady=16, wrap="word", insertbackground=accent
+            relief="flat", highlightthickness=0, padx=17, pady=16, wrap="word", insertbackground=accent,
+            yscrollcommand=self.chat_scrollbar.set,
         )
         self.txt_console.grid(row=0, column=0, sticky="nsew")
+        for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.txt_console.bind(sequence, self._on_chat_mousewheel, add="+")
         self.txt_console.tag_config("jarvis_tag", foreground=accent, font=(self.chat_serif_family, self.chat_font_size, "bold"))
         self.txt_console.tag_config("user_tag", foreground="#EDF8FC", font=(self.chat_serif_family, self.chat_font_size, "bold"))
         self.txt_console.tag_config("body_text", foreground="#A8C9D8", font=(self.chat_serif_family, self.chat_font_size))
@@ -561,6 +725,7 @@ class JarvisHUD(tk.Frame):
             relief="flat", insertbackground=accent
         )
         self.ent_input.pack(side="left", fill="x", expand=True, padx=14, pady=12)
+        self.ent_input.bind("<KeyPress>", lambda event: self._mark_user_activity(), add="+")
         self.ent_input.bind("<Return>", lambda e: self._send_text_command())
         self.btn_read_file = self._composer_button(input_inner, "attach", self._browse_file, accent, primary=False)
         self.btn_read_file.pack(side="right", padx=6, pady=6)
@@ -578,6 +743,14 @@ class JarvisHUD(tk.Frame):
                        activebackground="#151F2A", activeforeground="#5CE1E6",
                        selectcolor="#0B1118", font=("Helvetica Neue", 9),
                        highlightthickness=0).pack(side="right", padx=6)
+        self.btn_mic_mute = tk.Button(
+            input_inner, text="Mute mic", command=self._toggle_microphone_mute,
+            bg="#102A3B", fg="#71D5E3", activebackground="#17415A",
+            activeforeground="#FFFFFF", relief="flat", bd=0,
+            font=("Helvetica Neue", 9, "bold"), padx=9, pady=8, cursor="hand2",
+        )
+        self.btn_mic_mute.pack(side="right", padx=4, pady=6)
+        self._update_microphone_button()
 
         self.dashboard_right = tk.Frame(body, bg="#0B1118")
         self.dashboard_right.grid(row=0, column=3, sticky="nsew")
@@ -653,9 +826,9 @@ class JarvisHUD(tk.Frame):
         greetings = [
             f"{time_greeting}, {user_name}. Ready when you are.",
             f"Online and standing by, {user_name}. What shall we tackle?",
-            f"Systems are up, {user_name}. What's first?",
-            f"At your service, {user_name}. Let's make today interesting.",
-            f"Welcome back, {user_name}. I'm here whenever you need me.",
+            f"Systems are up, {user_name}. What’s first?",
+            f"At your service, {user_name}. Let’s make today interesting.",
+            f"Welcome back, {user_name}. I’m here whenever you need me.",
         ]
         greeting_path = Path.home() / ".jarvis" / "last_startup_greeting.txt"
         try:
@@ -683,8 +856,87 @@ class JarvisHUD(tk.Frame):
             from jarvis.speaker import stop_speaking
             stop_speaking()
 
+    def _update_microphone_button(self):
+        if hasattr(self, "btn_mic_mute"):
+            self.btn_mic_mute.configure(
+                text="Unmute mic" if self.microphone_muted else "Mute mic",
+                fg="#FFB140" if self.microphone_muted else "#71D5E3",
+            )
+
+    def _toggle_microphone_mute(self):
+        from jarvis.config import save_config
+
+        self.microphone_muted = not self.microphone_muted
+        self.config_data["microphone_muted"] = self.microphone_muted
+        save_config(self.config_data)
+        self._update_microphone_button()
+        if self.microphone_muted:
+            self.voice_pipeline.stop_ambient()
+            self.voice_pipeline.stop()
+            self.ctrl_held = False
+            self.voice_session_active = False
+            self.ambient_voice_active = False
+            self._update_status("MICROPHONE MUTED", "#FFB140", "#FFB140")
+            self.voice_mode_label.configure(text="◉  MICROPHONE MUTED")
+            return
+
+        if not self.config_data.get("device_permissions", {}).get("microphone", True):
+            self._update_status("MICROPHONE ACCESS OFF · ENABLE IN SETTINGS", "#FFB140", "#FFB140")
+            self.voice_mode_label.configure(text="◉  MICROPHONE ACCESS OFF")
+            return
+        self.voice_pipeline.start()
+        self._start_ambient_voice()
+
+    def _mark_user_activity(self):
+        self._last_user_activity_at = time.monotonic()
+        self._last_idle_checkin_at = None
+
+    def _check_idle_conversation(self):
+        if self.is_shutting_down:
+            return
+        self.config_data = load_config()
+        quiet_for = time.monotonic() - self._last_user_activity_at
+        now = time.monotonic()
+        try:
+            from jarvis.speaker import is_speaking
+            assistant_is_speaking = is_speaking()
+        except Exception:
+            assistant_is_speaking = False
+        if (
+            self.config_data.get("idle_checkins_enabled", True)
+            and quiet_for >= 600
+            and (self._last_idle_checkin_at is None or now - self._last_idle_checkin_at >= 600)
+            and not self.processing_lock
+            and not assistant_is_speaking
+        ):
+            self._last_idle_checkin_at = now
+            checkins = [
+                "Quiet stretch, sir. Want a quick laugh, a curious fact, or a hand with something?",
+                "Sir, I can offer a tiny brain break: tell me a topic and I’ll find an interesting angle.",
+                "Still here, sir. Shall I share something surprising, or let you get back to it?",
+                "A little pause in the action, sir. Need a hand, or should I bring you a fun fact?",
+            ]
+            checkin_path = Path.home() / ".jarvis" / "last_idle_checkin.txt"
+            try:
+                previous_checkin = checkin_path.read_text(encoding="utf-8")
+            except OSError:
+                previous_checkin = ""
+            message = random.choice([text for text in checkins if text != previous_checkin])
+            try:
+                checkin_path.parent.mkdir(parents=True, exist_ok=True)
+                checkin_path.write_text(message, encoding="utf-8")
+            except OSError:
+                logger.debug("Could not save the last idle check-in", exc_info=True)
+            self._log_entry("J.A.R.V.I.S.", message)
+            if not self.config_data.get("silent_mode", False):
+                threading.Thread(target=speak_full, args=(message,), daemon=True).start()
+        self.root.after(5000, self._check_idle_conversation)
+
     def _interrupt_response(self):
         self._speech_interrupted = True
+        stop_generation = getattr(self.brain, "interrupt", None)
+        if stop_generation:
+            stop_generation()
         try:
             from jarvis.speaker import stop_speaking
             stop_speaking()
@@ -693,19 +945,40 @@ class JarvisHUD(tk.Frame):
         stop_pipeline_speech = getattr(self.voice_pipeline, "stop_speech", None)
         if stop_pipeline_speech:
             stop_pipeline_speech()
-        self._update_status("SPEECH STOPPED", "#FF938B", "#FF5F56")
+        self._update_status("RESPONSE STOPPED", "#FF938B", "#FF5F56")
         self.btn_interrupt.configure(state="disabled")
 
-    def _response_started(self):
+    def _response_started(self, request=None):
         self._speech_interrupted = False
+        self.processing_lock = True
+        self.lbl_header_status.configure(text="●  WORKING", fg="#FFB140")
         self.btn_interrupt.configure(state="normal")
+        self._update_status("THINKING…", "#FFA800", "#FFA800")
+        if request and hasattr(self, "lbl_task_hint"):
+            self.lbl_task_hint.configure(text=" ".join(request.split())[:100])
 
-    def _response_finished(self):
+    def _response_finished(self, reply=""):
+        self.processing_lock = False
+        if reply.startswith(("I couldn't", "I can't", "I don’t have", "I don't have")):
+            label, color = "●  REQUEST FAILED", "#FF7B72"
+        elif reply.startswith("Task saved, sir."):
+            label, color = "●  TASK SAVED", "#45D6AF"
+        elif reply.startswith(("Please ", "What ", "Which ", "Say ‘confirm", "Say 'confirm")):
+            label, color = "●  NEEDS YOUR INPUT", "#FFB140"
+        else:
+            label, color = "●  RESPONSE READY", "#45D6AF"
+        self.lbl_header_status.configure(text=label, fg=color)
         # Keep Stop available while buffered speech is playing.
-        pass
+        accent = self.config_data.get("hud_accent_color", "#5CE1E6")
+        status = "VOICE ACTIVE · SPEAK ANYTIME" if self.voice_session_active else "READY"
+        self._update_status(status, accent, "#344654")
+        if reply and hasattr(self, "lbl_task_hint"):
+            self.lbl_task_hint.configure(text=label.removeprefix("●  ").capitalize())
 
     def _on_ambient_wake(self):
         """Interrupt current speech as soon as the local wake word is heard."""
+        self._mark_user_activity()
+        self.voice_session_active = True
         self._speech_interrupted = True
         try:
             from jarvis.speaker import stop_speaking
@@ -745,46 +1018,17 @@ class JarvisHUD(tk.Frame):
         def update_ready():
             if self.is_shutting_down:
                 return
-            self._update_status(
-                "VOICE CHECK · SPEAK FOR 3 SECONDS",
-                "#5CE1E6", "#344654"
-            )
+            if self.microphone_muted:
+                return
+            self._update_status("VOICE READY · SAY JARVIS ONCE", "#5CE1E6", "#344654")
             if hasattr(self, "voice_mode_label"):
-                self.voice_mode_label.configure(
-                    text="◉  VOICE CHECK · SPEAK NOW"
-                )
+                self.voice_mode_label.configure(text="◉  SAY JARVIS ONCE")
         self.root.after(0, update_ready)
 
-    def _on_voice_setup(self, state):
-        def update_setup():
-            if self.is_shutting_down:
-                return
-            labels = {
-                "loading": ("LOADING LOCAL VOICE CHECK…", "◉  VOICE CHECK LOADING"),
-                "prompt": ("VOICE CHECK · SPEAK FOR 3 SECONDS", "◉  SPEAK FOR 3 SECONDS"),
-                "processing": ("VERIFYING YOUR VOICE…", "◉  VERIFYING VOICE"),
-                "ready": ("VOICE SAVED · SAY JARVIS ONCE", "◉  SAY JARVIS ONCE"),
-                "session_active": ("VOICE VERIFIED · SPEAK ANYTIME", "◉  VOICE VERIFIED"),
-                "not_recognized": ("VOICE DID NOT MATCH · IGNORED", "◉  VOICE NOT MATCHED"),
-                "unavailable": ("VOICE CHECK UNAVAILABLE · CHECK INTERNET", "◉  VOICE CHECK UNAVAILABLE"),
-            }
-            status, short_status = labels.get(state, labels["prompt"])
-            self.voice_session_active = state == "session_active" or (
-                self.voice_session_active and state == "not_recognized"
-            )
-            self._update_status(status, "#FFB140" if state in {"not_recognized", "unavailable"} else "#5CE1E6", "#344654")
-            if hasattr(self, "voice_mode_label"):
-                self.voice_mode_label.configure(text=short_status)
-            if state == "prompt":
-                self._log_entry(
-                    "System",
-                    "Voice check: please speak naturally for about three seconds. Your voice sample stays on this device for this app session."
-                )
-            elif state == "ready":
-                self._log_entry("System", "Voice saved for this session. Say Jarvis once, then speak normally without repeating the wake word.")
-        self.root.after(0, update_setup)
-
     def _start_ambient_voice(self):
+        if self.microphone_muted:
+            self.voice_mode_label.configure(text="◉  MICROPHONE MUTED")
+            return
         if not self.voice_pipeline._running:
             self._update_status("MICROPHONE ACCESS NEEDED", "#FFB140", "#FFB140")
             if hasattr(self, "voice_mode_label"):
@@ -796,7 +1040,6 @@ class JarvisHUD(tk.Frame):
                 on_wake=self._on_ambient_wake,
                 on_speech_activity=self._on_ambient_speech_activity,
                 on_ready=self._on_ambient_ready,
-                on_voice_setup=self._on_voice_setup,
             )
         except Exception:
             logger.exception("Could not enable ambient voice")
@@ -805,6 +1048,8 @@ class JarvisHUD(tk.Frame):
         def update_activity():
             if self.is_shutting_down:
                 return
+            if active:
+                self._mark_user_activity()
             self._ambient_activity_generation += 1
             self.ambient_voice_active = bool(active)
             if active:
@@ -814,8 +1059,9 @@ class JarvisHUD(tk.Frame):
     def _on_ambient_transcript(self, transcript):
         """Pass an automatically endpointed ambient request to the normal chat path."""
         def submit():
-            if self.is_shutting_down or not transcript.strip():
+            if self.is_shutting_down or self.microphone_muted or not transcript.strip():
                 return
+            self._mark_user_activity()
             normalized = " ".join(transcript.lower().strip().rstrip(".!?").split())
             if normalized in {"stop", "cancel", "cancel that", "stop talking", "be quiet"}:
                 self._interrupt_response()
@@ -1240,6 +1486,7 @@ class JarvisHUD(tk.Frame):
         self._refresh_email_notifications()
 
     def _render_email_notifications(self, emails, error=None, reset=True, next_page=None):
+        self.gmail_status = ("Unavailable · reconnect Gmail and try again" if error else "Connected")
         self.email_notifications_loading = False
         self.btn_notifications_refresh.configure(state="normal")
         if reset:
@@ -1375,7 +1622,25 @@ class JarvisHUD(tk.Frame):
         except Exception as exc:
             self._log_entry("System", f"Screenshot failed: {exc}")
 
+    def _on_chat_mousewheel(self, event):
+        if getattr(event, "num", None) == 4:
+            amount = -3
+        elif getattr(event, "num", None) == 5:
+            amount = 3
+        else:
+            delta = getattr(event, "delta", 0)
+            if not delta:
+                return "break"
+            if platform.system() == "Darwin":
+                amount = -1 if delta > 0 else 1
+            else:
+                amount = -3 * int(delta / 120) if abs(delta) >= 120 else (-1 if delta > 0 else 1)
+        self.txt_console.yview_scroll(amount, "units")
+        return "break"
+
     def _log_entry(self, speaker, message):
+        if self.widget_chat and self.widget_chat.winfo_exists() and self.widget_append:
+            self.widget_append("Jarvis" if speaker.startswith("J.A.R.V.I.S.") else speaker, message)
         if speaker.startswith("J.A.R.V.I.S."):
             self.txt_console.insert(tk.END, f"{speaker} > ", "jarvis_tag")
         else:
@@ -1934,7 +2199,11 @@ class JarvisHUD(tk.Frame):
 
     def _open_settings_dialog(self):
         try:
-            return open_settings(self.root, on_save_callback=self._on_settings_saved)
+            return open_settings(
+                self.root,
+                on_save_callback=self._on_settings_saved,
+                on_checkup=self._open_checkup,
+            )
         except Exception as exc:
             logger.exception("Could not open settings dialog")
             from tkinter import messagebox
@@ -1949,12 +2218,16 @@ class JarvisHUD(tk.Frame):
         new_gmail = new_config.get("device_permissions", {}).get("gmail", True)
         if hasattr(self, "voice_pipeline") and old_microphone != new_microphone:
             self.voice_pipeline.stop_ambient()
-            if old_microphone and not new_microphone:
+            if not new_microphone or self.microphone_muted:
                 self.voice_pipeline.stop()
             elif not old_microphone and new_microphone:
                 self.voice_pipeline.start()
-            if new_microphone:
+            if new_microphone and not self.microphone_muted:
                 self._start_ambient_voice()
+            elif self.microphone_muted:
+                self._update_status("MICROPHONE MUTED", "#FFB140", "#FFB140")
+                if hasattr(self, "voice_mode_label"):
+                    self.voice_mode_label.configure(text="◉  MICROPHONE MUTED")
             else:
                 self._update_status("MICROPHONE OFF · ENABLE IN SETTINGS", "#FFB140", "#FFB140")
                 if hasattr(self, "voice_mode_label"):
@@ -2033,7 +2306,7 @@ class JarvisHUD(tk.Frame):
 
         # Update in-memory config
         self.config_data["model"] = model_id
-        self.config_data["reasoning_effort"] = "medium" if model_id == "openai/gpt-oss-120b" else "none"
+        self.config_data["reasoning_effort"] = "medium"
 
         # Persist to config file
         from jarvis.config import save_config
@@ -2054,7 +2327,7 @@ class JarvisHUD(tk.Frame):
         self.root.bind("<KeyRelease-Control_L>", self._on_ctrl_left_release)
 
     def _on_ctrl_left_press(self, event):
-        if self.is_shutting_down or self.processing_lock:
+        if self.is_shutting_down or self.processing_lock or self.microphone_muted:
             return
         if not self.ctrl_held:
             self.ctrl_held = True
@@ -2062,6 +2335,9 @@ class JarvisHUD(tk.Frame):
             self.voice_pipeline.push_to_talk_start()
 
     def _on_ctrl_left_release(self, event):
+        if self.microphone_muted:
+            self.ctrl_held = False
+            return
         if self.is_shutting_down or not self.ctrl_held:
             return
         self.ctrl_held = False
@@ -2122,7 +2398,7 @@ class JarvisHUD(tk.Frame):
                 ready_text = "VOICE ACTIVE · SPEAK ANYTIME" if self.voice_session_active else "VOICE READY · SAY JARVIS ONCE"
                 self._update_status(ready_text, accent, "#344654")
                 self.processing_lock = False
-                self._response_finished()
+                self._response_finished(reply)
                 if not self.config_data.get("silent_mode", False) and not self._speech_interrupted:
                     threading.Thread(target=speak_full, args=(reply,), daemon=True).start()
 
@@ -2131,7 +2407,31 @@ class JarvisHUD(tk.Frame):
         threading.Thread(target=_voice_pipeline, daemon=True).start()
 
     def _process_query(self, query: str) -> str:
+        try:
+            reply = self._process_query_impl(query)
+        except Exception:
+            logger.exception("Could not process request")
+            self.model_status = "Request failed · check the model connection and try again"
+            return "I couldn't complete that request. Check the service status in Settings and try again."
+        if reply.startswith(("I couldn't get a response from Groq", "I can't answer general questions", "I couldn't get a response from the language model")):
+            self.model_status = "Unavailable · check the model connection and try again"
+        else:
+            self.model_status = "Last request completed"
+        return reply
+
+    def _process_query_impl(self, query: str) -> str:
         """Process a query, using local OCR when it asks about visible screen text."""
+        from jarvis.task_reminders import add_task, parse_due
+        task_match = re.fullmatch(r"remind me to (.+?) (?:by |at )(.+)", query.strip(), flags=re.I)
+        if not task_match:
+            task_match = re.fullmatch(r"remind me to (.+?) (in \d+ (?:minutes?|hours?|days?))", query.strip(), flags=re.I)
+        if task_match:
+            try:
+                due = parse_due(task_match[2])
+                task = add_task(task_match[1], due)
+                return f"Task saved, sir. {task['title']} is due {due:%Y-%m-%d %H:%M}. I'll remind you 30 minutes before it is due, or immediately if it is closer."
+            except (ValueError, OverflowError):
+                return "Please give me a future date and time, such as tomorrow at 09:00 or 2026-12-30 14:30."
         q_lower = query.lower().strip()
         screen_phrases = ("screen ", "look at my screen", "what's on my screen", "what is on my screen", "read my screen")
         screen_request = q_lower.startswith(screen_phrases)
@@ -2191,13 +2491,14 @@ class JarvisHUD(tk.Frame):
         self.config_data = load_config()
         user_name = self.config_data.get("user_name", "Nesplayzzz")
         self._log_entry(user_name, f"[File: {file_path}]")
+        self._mark_user_activity()
         
         def _pipeline():
             self.root.after(0, self._response_started)
             reply = self._process_query(f"read {file_path}")
             def _display_reply():
                 self._log_entry("J.A.R.V.I.S.", reply)
-                self._response_finished()
+                self._response_finished(reply)
                 if not self.config_data.get("silent_mode", False) and not self._speech_interrupted:
                     threading.Thread(target=speak_full, args=(reply,), daemon=True).start()
             self.root.after(0, _display_reply)
@@ -2208,36 +2509,48 @@ class JarvisHUD(tk.Frame):
         if self.is_shutting_down:
             return
         text = self.ent_input.get().strip()
-        self.config_data = load_config()
-        user_name = self.config_data.get("user_name", "Nesplayzzz")
         if not text:
+            return
+        if self.processing_lock:
             return
         self.ent_input.delete(0, tk.END)
         self.ent_input.configure(fg="#C8EDF7")
+        self._submit_text(text)
+
+    def _submit_text(self, text):
+        if self.is_shutting_down or self.processing_lock:
+            return False
+        self.config_data = load_config()
+        user_name = self.config_data.get("user_name", "Nesplayzzz")
+        self._mark_user_activity()
         self._log_entry(user_name, text)
 
         if text.lower() in ["exit", "quit"]:
             self._trigger_shutdown()
-            return
-        
-        
+            return True
+        self._response_started(text)
+
         def _pipeline():
-            self.root.after(0, self._response_started)
             reply = self._process_query(text)
             def _display_reply():
                 self._log_entry("J.A.R.V.I.S.", reply)
-                self._response_finished()
+                self._response_finished(reply)
                 if not self.config_data.get("silent_mode", False) and not self._speech_interrupted:
                     threading.Thread(target=speak_full, args=(reply,), daemon=True).start()
             self.root.after(0, _display_reply)
 
         threading.Thread(target=_pipeline, daemon=True).start()
+        return True
 
 def main():
     root = tk.Tk()
-    from jarvis.permissions import request_startup_permissions
-    request_startup_permissions(root, load_config().get("device_permissions", {}))
     app = JarvisHUD(master=root)
+    if platform.system() == "Darwin":
+        app._install_menu_bar()
+    from jarvis.permissions import request_startup_permissions
+    root.after(1000, lambda: request_startup_permissions(
+        root, load_config().get("device_permissions", {})
+    ))
     root.mainloop()
 
 if __name__ == "__main__":
