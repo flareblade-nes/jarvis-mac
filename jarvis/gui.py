@@ -2413,10 +2413,6 @@ class JarvisHUD(tk.Frame):
             logger.exception("Could not process request")
             self.model_status = "Request failed · check the model connection and try again"
             return "I couldn't complete that request. Check the service status in Settings and try again."
-        if reply.startswith(("I couldn't get a response from Groq", "I can't answer general questions", "I couldn't get a response from the language model")):
-            self.model_status = "Unavailable · check the model connection and try again"
-        else:
-            self.model_status = "Last request completed"
         return reply
 
     def _process_query_impl(self, query: str) -> str:
@@ -2459,7 +2455,12 @@ class JarvisHUD(tk.Frame):
         for token, complete in self.brain.ask_stream(query):
             if token:
                 pieces.append(token)
-        return "".join(pieces).strip()
+        reply = "".join(pieces).strip()
+        if reply.startswith(("I couldn't get a response from Groq", "I can't answer general questions", "I couldn't get a response from the language model")):
+            self.model_status = "Unavailable · check the model connection and try again"
+        else:
+            self.model_status = "Last request completed"
+        return reply
 
     def _on_file_drop(self, event):
         """Handle file drop on console area."""
