@@ -1,5 +1,34 @@
 """macOS privacy permission requests and links to their settings pages."""
 
+
+def permission_checkup(preferences, microphone_running=False):
+    """Report observed access without requesting permission."""
+    results = {key: "Enabled in Jarvis · system status unknown" if enabled else "Disabled in Jarvis"
+               for key, enabled in preferences.items()}
+    if preferences.get("microphone", True):
+        results["microphone"] = "Input stream running" if microphone_running else "Input stream unavailable · check microphone settings"
+    if platform.system() == "Darwin":
+        try:
+            import AVFoundation
+            for key, media in (("microphone", AVFoundation.AVMediaTypeAudio),
+                               ("camera", AVFoundation.AVMediaTypeVideo)):
+                if preferences.get(key, True):
+                    status = AVFoundation.AVCaptureDevice.authorizationStatusForMediaType_(media)
+                    if status != 3:
+                        results[key] = {0: "Not yet requested", 1: "Restricted by macOS", 2: "Access denied"}.get(status, "Unknown") + " · review in macOS Settings"
+                    elif key == "camera":
+                        results[key] = "Access granted"
+        except (ImportError, AttributeError):
+            pass
+        if preferences.get("screen_recording", True):
+            try:
+                import Quartz
+                results["screen_recording"] = ("Access granted" if Quartz.CGPreflightScreenCaptureAccess()
+                                               else "Access unavailable · review in macOS Settings")
+            except (ImportError, AttributeError):
+                pass
+    return results
+
 import ctypes
 import platform
 import subprocess
@@ -175,9 +204,16 @@ def show_startup_permission_guide(parent, preferences):
 
 
 def request_startup_permissions(parent, preferences):
-    """Ask macOS for promptable access and show links for manual permissions."""
+    """Request permissions once; later changes are managed in macOS Settings."""
     if platform.system() != "Darwin":
         return
+
+    from jarvis.config import load_config, save_config
+    config = load_config()
+    if config.get("startup_permissions_requested", False):
+        return
+    config["startup_permissions_requested"] = True
+    save_config(config)
 
     if preferences.get("accessibility", True):
         if not request_accessibility_permission():
