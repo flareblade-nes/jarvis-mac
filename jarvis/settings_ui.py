@@ -1,20 +1,21 @@
 import os
 import re
+import platform
 import tkinter as tk
 from tkinter import colorchooser, filedialog, messagebox, ttk
 from jarvis.config import load_config, save_config
 
 MODEL_PRESETS = {
+    "qwen/qwen3.8-27b": {"reasoning_effort": "medium"},
     "openai/gpt-oss-120b": {"reasoning_effort": "medium"},
-    "llama-3.3-70b-versatile": {"reasoning_effort": None},
 }
 VALID_MODELS = list(MODEL_PRESETS.keys())
 MODEL_LABELS = {
+    "qwen/qwen3.8-27b": "Qwen 3.8 27B (reasoning · preview)",
     "openai/gpt-oss-120b": "GPT-OSS 120B (deeper reasoning)",
-    "llama-3.3-70b-versatile": "Llama 3.3 70B (fast, versatile)",
 }
 
-def open_settings(parent_root, on_save_callback=None):
+def open_settings(parent_root, on_save_callback=None, on_checkup=None):
     config = load_config()
 
     settings_win = tk.Toplevel(parent_root)
@@ -232,7 +233,11 @@ def open_settings(parent_root, on_save_callback=None):
     }
     tk.Label(content, text="Device permissions", font=("Helvetica Neue", 15, "bold"),
              fg="#E4EDF2", bg="#101720").pack(anchor="w", pady=(14, 5))
-    tk.Label(content, text="Choose which permissions Jarvis should request or guide you through when it opens.",
+    if on_checkup:
+        tk.Button(content, text="Service and permission checkup / microphone test", command=on_checkup,
+                  bg="#243340", fg="#72C8D2", relief="flat", padx=10, pady=6,
+                  cursor="hand2").pack(anchor="w", pady=(0, 8))
+    tk.Label(content, text="Jarvis requests enabled permissions on first launch only. Use Open macOS Settings to review or change access later.",
              wraplength=520, justify="left", font=("Helvetica Neue", 9),
              fg="#8FA2B4", bg="#101720").pack(anchor="w", pady=(0, 7))
     for key, label in permission_labels:
@@ -257,7 +262,7 @@ def open_settings(parent_root, on_save_callback=None):
               activebackground="#293A48", relief="flat", padx=10, pady=5,
               cursor="hand2").pack(side="left", padx=(8, 0))
 
-    tk.Label(content, text="Voice mode: verify your voice, then say Jarvis once per app session.",
+    tk.Label(content, text="Jarvis listens for ‘Jarvis’ or ‘Hey Jarvis’. After the wake phrase is recognized once, it listens for your requests for the rest of the app session. Speech transcription is English-only.",
              font=("Helvetica Neue", 10), fg="#E4EDF2", bg="#101720",
              wraplength=520, justify="left").pack(anchor="w", pady=(0, 6))
 
@@ -300,7 +305,7 @@ def open_settings(parent_root, on_save_callback=None):
 
     # Field 5: Reasoning Engine Selection
     tk.Label(content, text="AI model", font=("Helvetica Neue", 15, "bold"), fg="#E4EDF2", bg="#101720").pack(anchor="w", pady=(0, 8))
-    model_var = tk.StringVar(value=config.get("model", "openai/gpt-oss-120b"))
+    model_var = tk.StringVar(value=config.get("model", "qwen/qwen3.8-27b"))
     model_frame = tk.Frame(content, bg="#101720")
     model_frame.pack(fill="x", pady=(0, 20))
     for model_id in VALID_MODELS:
@@ -353,6 +358,30 @@ def open_settings(parent_root, on_save_callback=None):
         if on_save_callback:
             on_save_callback(new_conf)
         _close_window()
+
+    def _scroll_settings(event):
+        if getattr(event, "num", None) == 4:
+            amount = -3
+        elif getattr(event, "num", None) == 5:
+            amount = 3
+        else:
+            delta = getattr(event, "delta", 0)
+            if not delta:
+                return "break"
+            if platform.system() == "Darwin":
+                amount = -1 if delta > 0 else 1
+            else:
+                amount = -3 * int(delta / 120) if abs(delta) >= 120 else (-1 if delta > 0 else 1)
+        scroll_canvas.yview_scroll(amount, "units")
+        return "break"
+
+    def _bind_settings_scroll(widget):
+        for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            widget.bind(sequence, _scroll_settings, add="+")
+        for child in widget.winfo_children():
+            _bind_settings_scroll(child)
+
+    _bind_settings_scroll(scroll_host)
 
     btn_cancel = tk.Button(
         btn_row, text="Cancel", font=("Helvetica Neue", 10, "bold"),
