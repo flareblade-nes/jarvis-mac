@@ -213,6 +213,20 @@ def open_settings(parent_root, on_save_callback=None, on_checkup=None):
                    selectcolor="#0B1118", activebackground="#101720", activeforeground="#72C8D2",
                    highlightthickness=0).pack(anchor="w", pady=(0, 6))
 
+    from jarvis.composio_reader import READ_OPERATIONS
+    enabled_apps = config.get("composio_enabled_apps", list(READ_OPERATIONS))
+    connector_vars = {app: tk.BooleanVar(value=app in enabled_apps) for app in READ_OPERATIONS}
+
+    def _open_connectors():
+        from jarvis.connector_settings import open_connector_settings
+        open_connector_settings(settings_win, connector_vars)
+
+    tk.Label(content, text="Connectors", font=("Helvetica Neue", 15, "bold"),
+             fg="#E4EDF2", bg="#101720").pack(anchor="w", pady=(14, 5))
+    tk.Button(content, text="Manage connectors", command=_open_connectors,
+              font=("Helvetica Neue", 10, "bold"), bg="#243340", fg="#72C8D2",
+              relief="flat", padx=12, pady=7, cursor="hand2").pack(anchor="w", pady=(0, 8))
+
     permission_defaults = {
         "microphone": True, "accessibility": True, "screen_recording": True,
         "camera": True, "files": True, "automation": True, "gmail": True,
@@ -346,6 +360,7 @@ def open_settings(parent_root, on_save_callback=None, on_checkup=None):
             "chat_font_size": max(10, min(20, chat_size_var.get())),
             "silent_mode": silent_mode_var.get(),
             "idle_checkins_enabled": idle_checkins_var.get(),
+            "composio_enabled_apps": [app for app, variable in connector_vars.items() if variable.get()],
             "continuous_listening": False,
             "device_permissions": {key: variable.get() for key, variable in permission_vars.items()},
             "enable_intro": intro_var.get(),
