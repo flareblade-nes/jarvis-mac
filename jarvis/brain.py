@@ -394,11 +394,13 @@ class JarvisBrain:
         return key.encode('ascii', 'ignore').decode('ascii').strip()
 
     def _connected_context(self, query):
-        from jarvis.composio_reader import ComposioReader, matching_app, parse_selection
+        from jarvis.composio_reader import READ_OPERATIONS, ComposioReader, matching_app, parse_selection
 
         app = matching_app(query)
         if not app:
             return None, None
+        if app not in load_config().get("composio_enabled_apps", READ_OPERATIONS):
+            return None, f"{app.title()} is paused in Jarvis. Enable it in Settings → Connectors to use it."
 
         def choose_tool(request, schemas):
             client, model, _ = self._get_chat_backend(load_config())
